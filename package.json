@@ -12,7 +12,9 @@
     "build:sql": "node scripts/build-sql.mjs",
     "test:db": "node scripts/test-flows.mjs",
     "test:mrp": "node scripts/test-mrp.mjs",
-    "check:data": "node scripts/check.mjs"
+    "check:data": "node scripts/check.mjs",
+    "build:single": "vite build --config vite.single.config.js && node scripts/finish-single.mjs",
+    "build:demo": "node scripts/build-sql.mjs && vite build --config vite.demo.config.js && node scripts/finish-demo.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.16",
@@ -33,6 +35,7 @@
     "oxlint": "^1.90.0",
     "postcss": "^8.5.33",
     "tailwindcss": "^3.4.19",
-    "vite": "^8.3.6"
+    "vite": "^8.3.6",
+    "vite-plugin-singlefile": "^2.3.4"
   }
 }

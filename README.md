@@ -94,6 +94,13 @@ npm run dev:offline
 
 It is automatically left out of production builds.
 
+### One-file builds (static hosting such as GitHub Pages)
+```bash
+npm run build:single   # dist-single/index.html — full app; paste your Supabase URL + anon key at the top of the file
+npm run build:demo     # dist-demo/index.html — temporary demo with the database built in (no Supabase, one browser only,
+                       # demo accounts without passwords; contains Rosbren's data, so don't put it in a public repo)
+```
+
 ### Tests
 ```bash
 npm run test:db      # runs setup.sql in PGlite and exercises every transaction + security rule

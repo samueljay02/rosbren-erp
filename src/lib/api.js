@@ -3,8 +3,12 @@
 import { createClient } from '@supabase/supabase-js';
 
 export const LOCAL = import.meta.env.VITE_LOCAL_MODE === 'true';
-const URL_ = import.meta.env.VITE_SUPABASE_URL;
-const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
+// Connection settings: from build-time env vars (Vercel) or, for the single-file
+// GitHub Pages build, from window.ROSBREN_CONFIG at the top of index.html.
+const RT = (typeof window !== 'undefined' && window.ROSBREN_CONFIG) || {};
+const real = (v) => (v && !/PASTE_/.test(v) ? v.trim() : '');
+const URL_ = real(RT.supabaseUrl) || import.meta.env.VITE_SUPABASE_URL;
+const KEY = real(RT.supabaseAnonKey) || import.meta.env.VITE_SUPABASE_ANON_KEY;
 export const configured = LOCAL || (!!URL_ && !!KEY);
 
 const listeners = new Set();

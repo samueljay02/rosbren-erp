@@ -185,7 +185,7 @@ function LocalHint({ onPick }) {
   const users = [['admin@rosbren.local', 'Administrator'], ['pharmacist@rosbren.local', 'Pharmacist'], ['store@rosbren.local', 'Store keeper'], ['grace@example.com', 'Customer']];
   return (
     <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-      <b>Offline developer mode</b> — no real security. Pick a demo account:
+      <b>Built-in demo database</b> — data is saved only in this browser, and these demo accounts have no passwords or MFA (the Supabase version adds those). Pick an account:
       <div className="mt-2 flex flex-wrap gap-1.5">{users.map(([e, l]) => <button key={e} type="button" onClick={() => onPick(e)} className="rounded bg-white px-2 py-1 font-bold ring-1 ring-amber-300 hover:bg-amber-100">{l}</button>)}</div>
     </div>
   );

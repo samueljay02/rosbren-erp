@@ -42,7 +42,7 @@ function LiveDot() {
       <span className="relative flex h-2.5 w-2.5">
         <span className={cx('absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75', pulse ? 'animate-ping' : '')} />
         <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
-      </span>{LOCAL ? 'Offline dev mode' : 'Live'}
+      </span>{LOCAL ? 'Built-in database (this browser)' : 'Live'}
     </span>
   );
 }
@@ -83,11 +83,11 @@ export default function Layout() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2.5 print:hidden">
           <button className="lg:hidden" onClick={() => setOpen(true)} aria-label="Menu">{open ? <X /> : <Menu />}</button>
-          <div className="flex items-center gap-3"><LiveDot /><span className="hidden items-center gap-1 text-xs text-slate-500 sm:flex"><Radio size={12} />Multi-user real-time sync</span></div>
+          <div className="flex items-center gap-3"><LiveDot />{!LOCAL && <span className="hidden items-center gap-1 text-xs text-slate-500 sm:flex"><Radio size={12} />Multi-user real-time sync</span>}</div>
           <div className="flex items-center gap-3">
             <div className="text-right leading-tight">
               <div className="text-sm font-bold text-slate-800">{auth.profile?.full_name}</div>
-              <div className="flex items-center justify-end gap-1 text-xs text-slate-500">{ROLE_LABEL[auth.role]}{auth.aal?.currentLevel === 'aal2' && <span className="flex items-center gap-0.5 text-emerald-700"><ShieldCheck size={12} />MFA</span>}</div>
+              <div className="flex items-center justify-end gap-1 text-xs text-slate-500">{ROLE_LABEL[auth.role]}{!LOCAL && auth.aal?.currentLevel === 'aal2' && <span className="flex items-center gap-0.5 text-emerald-700"><ShieldCheck size={12} />MFA</span>}</div>
             </div>
             <button onClick={auth.signOut} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" title="Sign out" aria-label="Sign out"><LogOut size={18} /></button>
           </div>

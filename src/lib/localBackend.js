@@ -12,8 +12,26 @@ export const DEMO_USERS = [
   { id: '00000000-0000-0000-0000-00000000000d', email: 'grace@example.com', full_name: 'Grace Namutebi', role: 'customer' },
 ];
 
+// When packed into a single HTML file, the Postgres engine files are embedded (gzip+base64)
+// in window.__PGLITE__ instead of being downloaded.
+async function embeddedAssets() {
+  const e = typeof window !== 'undefined' && window.__PGLITE__;
+  if (!e) return {};
+  const unpack = async (b64) => {
+    const bin = atob(b64); const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  };
+  const [w, i, d] = await Promise.all([unpack(e.wasm), unpack(e.initdb), unpack(e.data)]);
+  return { pgliteWasmModule: await WebAssembly.compile(w), initdbWasmModule: await WebAssembly.compile(i), fsBundle: new Blob([d]) };
+}
+
+export let persistent = true;
 export async function createLocalBackend(emit) {
-  const db = new PGlite('idb://rosbren-erp-v1');
+  const opts = await embeddedAssets();
+  let db;
+  try { db = new PGlite('idb://rosbren-erp-v1', opts); await db.waitReady; }
+  catch { persistent = false; db = new PGlite(opts); await db.waitReady; }  // browser blocked storage → in-memory
   const ready = (await db.query(`select to_regclass('public.items') is not null as ok`)).rows[0].ok;
   if (!ready) {
     await db.exec(stub);

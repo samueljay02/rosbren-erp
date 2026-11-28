@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect } from 'react';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth, LoginScreen, MfaScreen, SetNewPassword, STAFF_ROLES } from './auth/Auth';
 import { LookupsProvider, ToastProvider } from './lib/hooks';
-import { api, configured } from './lib/api';
+import { api, configured, LOCAL } from './lib/api';
 import Layout from './Layout';
 import { Spinner } from './components/ui';
 import Logo from './components/Logo';
@@ -41,7 +41,13 @@ function NotConfigured() {
     <div className="mx-auto max-w-xl p-10">
       <Logo size={56} />
       <h1 className="mt-4 text-2xl font-black text-brand-800">Connect your Supabase project</h1>
-      <p className="mt-2 text-slate-700">Set <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> (see README → Setup) and rebuild.</p>
+      <p className="mt-2 text-slate-700">This copy of Rosbren ERP doesn’t know which database to use yet.</p>
+      <ol className="mt-3 list-decimal space-y-1 pl-5 text-slate-700">
+        <li>Open <code>index.html</code> in a text editor.</li>
+        <li>Near the top, replace <code>PASTE_YOUR_SUPABASE_URL_HERE</code> and <code>PASTE_YOUR_ANON_KEY_HERE</code> with the values from Supabase → Project Settings → API.</li>
+        <li>Save and upload the file to GitHub again.</li>
+      </ol>
+      <p className="mt-3 text-sm text-slate-500">(Vercel builds use the VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY environment variables instead.)</p>
     </div>
   );
 }
@@ -59,7 +65,7 @@ function Gate() {
     }
   }, [auth.profile, auth.session, auth.aal, auth.role]);
 
-  if (auth.loading) return <Splash />;
+  if (auth.loading) return <Splash text={LOCAL ? 'Starting the built-in database… (first launch can take up to a minute)' : undefined} />;
   if (!auth.session) return <LoginScreen />;
   if (auth.recovery) return <SetNewPassword />;
   if (!auth.profile) return <Splash text={auth.error || 'Preparing your account…'} />;
