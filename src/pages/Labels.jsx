@@ -35,7 +35,7 @@ export default function Labels() {
           {labels.map((it, i) => (
             <div key={i} className="flex break-inside-avoid flex-col items-center rounded border border-dashed border-slate-300 bg-white p-2 text-center print:border-slate-400">
               <div className="line-clamp-2 text-[11px] font-black leading-tight">{it.name}</div>
-              <BarcodeSvg value={it.barcode} format="EAN13" height={38} width={1.5} fontSize={11} />
+              <BarcodeSvg value={it.barcode} format="auto" height={38} width={1.5} fontSize={11} />
               <div className="flex w-full justify-between text-[10px] text-slate-600"><span>{it.sku}</span><span>Shelf {it.shelf || '—'}</span><b>UGX {fmt(it.price)}</b></div>
             </div>))}
           {!labels.length && <p className="col-span-3 p-10 text-center text-sm text-slate-500 print:hidden">Add items on the left to preview their labels.</p>}

@@ -55,7 +55,9 @@ export function ScanInput({ onItem, placeholder = 'Scan barcode or search itemâ€
     return pool.filter((i) => i.name.toLowerCase().includes(s) || i.sku.toLowerCase().includes(s) || String(i.barcode).includes(s)).slice(0, 8);
   }, [q, pool]);
   const handleCode = (code) => {
-    const it = L.itemByBarcode?.[String(code).trim()];
+    // A UPC-A product can be read as 12 digits or as 13 with a leading 0 â€” accept either
+    const c = String(code).trim(), map = L.itemByBarcode || {};
+    const it = map[c] || (/^0\d{12}$/.test(c) ? map[c.slice(1)] : /^\d{12}$/.test(c) ? map['0' + c] : null);
     if (it && (!filter || filter(it))) { onItem(it); setQ(''); setOpen(false); return true; }
     toast(`No item with barcode ${code}`, 'error'); return false;
   };

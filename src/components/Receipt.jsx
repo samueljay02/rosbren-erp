@@ -3,12 +3,21 @@ import JsBarcode from 'jsbarcode';
 import { fmt, dt, num } from '../lib/format';
 import Logo from './Logo';
 
+// Pick the symbology from the number itself: EAN-13 (most medicine boxes), UPC-A (US products), EAN-8, else Code 128
+export function barcodeFormat(v) {
+  const s = String(v);
+  if (/^\d{13}$/.test(s)) return 'EAN13';
+  if (/^\d{12}$/.test(s)) return 'UPC';
+  if (/^\d{8}$/.test(s)) return 'EAN8';
+  return 'CODE128';
+}
+
 export function BarcodeSvg({ value, height = 40, width = 1.6, format = 'CODE128', fontSize = 12, displayValue = true }) {
   const ref = useRef(null);
   useEffect(() => {
     if (!ref.current || !value) return;
     try {
-      JsBarcode(ref.current, String(value), { format: format === 'auto' ? (/^\d{13}$/.test(value) ? 'EAN13' : 'CODE128') : format, height, width, fontSize, margin: 4, displayValue });
+      JsBarcode(ref.current, String(value), { format: format === 'auto' ? barcodeFormat(value) : format, height, width, fontSize, margin: 4, displayValue });
     } catch { JsBarcode(ref.current, String(value), { format: 'CODE128', height, width, fontSize, margin: 4, displayValue }); }
   }, [value, height, width, format, fontSize, displayValue]);
   return <svg ref={ref} />;

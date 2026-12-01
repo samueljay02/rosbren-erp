@@ -146,13 +146,45 @@ begin
    ('HY-002','Sanitary Pads (pack of 8)','Hygiene','pack',3500,'Display','Mukwano',false,0.6,'none',true,null),
    ('HY-003','Baby Receiving Blanket','Hygiene','each',8000,'Display','Mukwano',true,0.1,'none',true,null),
    ('PK-001','Kit Bag (printed drawstring)','Packaging','each',1200,'Store','Pearl',false,0,'none',false,null),
-   ('PK-002','Dispensing Envelope','Packaging','each',100,'Store','Pearl',false,0,'none',false,null);
+   ('PK-002','Dispensing Envelope','Packaging','each',100,'Store','Pearl',false,0,'none',false,null),
+   -- added from real boxes on the shelf (their manufacturer barcodes are applied below)
+   ('PH-006','Myospaz Muscle Relaxant Tablets','Analgesics','pack',3500,'15','Equator',false,0.6,'none',true,'Muscle spasm & pain relief'),
+   ('PH-007','Piroxicam 20mg Capsules','Analgesics','pack',1500,'15','Kampala',false,0.5,'none',true,null),
+   ('PH-019','Levofloxacin 500mg Tablets','Antibiotics','pack',6000,'21','Equator',false,0.4,'resp',true,null),
+   ('PH-029','Penicillin V 250mg Tablets','Antibiotics','pack',3000,'21','Equator',false,0.6,'resp',true,null),
+   ('PH-054','Pylokit (H. pylori Combination Kit)','Gastrointestinal','kit',15000,'12','Equator',false,0.2,'none',true,'Stomach-ulcer treatment course'),
+   ('PH-080','Dexamethasone (Dexona) 0.5mg Tablets','Steroids','pack',1500,'22','Kampala',false,0.5,'none',true,null);
+
+  -- real manufacturer barcodes, read off Rosbren's own medicine boxes
+  create temp table _real(sku text primary key, barcode text) on commit drop;
+  insert into _real values
+   ('PH-001','195515048880'),   -- Acetaminophen (UPC-A)
+   ('PH-006','8901815000440'),  -- Myospaz
+   ('PH-007','8904210806754'),  -- Piroxicam
+   ('PH-011','8906009234922'),  -- Lonart
+   ('PH-019','8902399002660'),  -- Levofloxacin
+   ('PH-020','8901120071838'),  -- Amoxicillin
+   ('PH-021','6161100565807'),  -- Amoxikid (paediatric amoxicillin)
+   ('PH-029','8904169402014'),  -- Penicillin
+   ('PH-053','8901120010769'),  -- Omeprazole
+   ('PH-054','8901117238305'),  -- Pylokit
+   ('PH-070','8903489200669'),  -- Fluconazole
+   ('PH-080','8901120003341');  -- Dexamethasone (Dexona)
 
   insert into items(sku, barcode, name, category, uom, item_type, description, price, avg_cost, lead_time_days, preferred_supplier_id, shelf, taxable, sellable)
   select c.sku, ean13('20' || lpad((100000 + row_number() over (order by c.sku))::text, 10, '0')),
     c.name, c.category, c.uom, 'purchased', c.descr,
     greatest(round(c.cost * 1.5 / 100) * 100, c.cost + 100), c.cost, s.lead_time_days, s.id, c.shelf, c.taxable, c.sellable
-  from _cat c join suppliers s on s.name like c.supp || '%';
+  from _cat c join suppliers s on s.name like c.supp || '%'
+  where c.sku not in ('PH-006','PH-007','PH-019','PH-029','PH-054','PH-080');   -- keeps every older generated barcode unchanged
+
+  insert into items(sku, barcode, name, category, uom, item_type, description, price, avg_cost, lead_time_days, preferred_supplier_id, shelf, taxable, sellable)
+  select c.sku, r.barcode, c.name, c.category, c.uom, 'purchased', c.descr,
+    greatest(round(c.cost * 1.5 / 100) * 100, c.cost + 100), c.cost, s.lead_time_days, s.id, c.shelf, c.taxable, c.sellable
+  from _cat c join suppliers s on s.name like c.supp || '%' join _real r on r.sku = c.sku
+  where c.sku in ('PH-006','PH-007','PH-019','PH-029','PH-054','PH-080');
+
+  update items i set barcode = r.barcode from _real r where r.sku = i.sku and i.barcode <> r.barcode;
 
   -- kits assembled in-house (parents with bills of materials)
   insert into items(sku, barcode, name, category, uom, item_type, description, price, lead_time_days, shelf, impact_label) values

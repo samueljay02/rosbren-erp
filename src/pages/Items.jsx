@@ -14,7 +14,7 @@ export default function Items() {
   const kids = (id) => bom.filter((b) => b.parent_item_id === id);
   const parentsOf = (id) => bom.filter((b) => b.component_item_id === id).map((b) => L.itemById[b.parent_item_id]?.sku);
   const fields = [
-    { key: 'sku', label: 'SKU' }, { key: 'barcode', label: 'Barcode (EAN-13)', hint: 'Scan an existing barcode or keep the generated one' },
+    { key: 'sku', label: 'SKU' }, { key: 'barcode', label: 'Barcode (EAN-13 / UPC)', hint: 'Scan the barcode printed on the box, or keep the generated one' },
     { key: 'name', label: 'Name', wide: true }, { key: 'category', label: 'Category' }, { key: 'uom', label: 'Unit of measure', default: 'pack' },
     { key: 'item_type', label: 'Type', type: 'select', default: 'purchased', options: [{ value: 'purchased', label: 'Purchased' }, { value: 'kit', label: 'Kit (made in-house, needs BOM)' }, { value: 'service', label: 'Service (no stock)' }] },
     { key: 'price', label: 'Selling price (UGX)', type: 'number' },
