@@ -2261,5 +2261,12 @@ end $$;
 revoke execute on function reset_demo_data(int) from anon;
 
 
+-- explicit API permissions (works whether or not the project auto-grants new tables)
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant execute on all functions in schema public to authenticated;
+revoke all on all tables in schema public from anon;
+
 -- generate starting data (re-run any time to refresh history up to yesterday)
 select reset_demo_data();
