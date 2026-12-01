@@ -8,8 +8,26 @@ out += `-- explicit API permissions (works whether or not the project auto-grant
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
-grant execute on all functions in schema public to authenticated;
 revoke all on all tables in schema public from anon;
+
+-- Function lock-down: anonymous visitors can call nothing; internal helpers (names starting with "_")
+-- run only from inside the permission-checked functions, never directly through the API.
+do $lock$
+declare f record;
+begin
+  for f in select p.oid::regprocedure as sig, p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname = 'public' and p.prokind = 'f' loop
+    execute format('revoke execute on function %s from public, anon', f.sig);
+    if f.proname like '\\_%' or f.proname in ('ean13', 'rnd', 'handle_new_user') then
+      execute format('revoke execute on function %s from authenticated', f.sig);
+    else
+      execute format('grant execute on function %s to authenticated', f.sig);
+    end if;
+    if f.proname in ('is_service_context', 'ean13', 'rnd', '_rnorm', '_visits_doy') then
+      execute format('alter function %s set search_path = public', f.sig);
+    end if;
+  end loop;
+end $lock$;
 
 `;
 out += '-- generate starting data (re-run any time to refresh history up to yesterday)\nselect reset_demo_data();\n';
