@@ -5,7 +5,8 @@ import { useData, useLookups } from '../lib/hooks';
 import { useAuth } from '../auth/Auth';
 import { Page, Card, Stat, Spinner, ErrorBox, Badge } from '../components/ui';
 import { TimeLines, RankBars } from '../components/charts';
-import { money, fmt, pct, dt, num, usd } from '../lib/format';
+import { ReturnsCard } from '../components/ReturnsReport';
+import { money, fmt, pct, dt, num, usd, todayISO, addDaysISO } from '../lib/format';
 
 export default function Dashboard() {
   const nav = useNavigate();
@@ -48,6 +49,8 @@ export default function Dashboard() {
           </ul>
         </Card>
       </div>
+
+      <div className="mt-4"><ReturnsCard from={addDaysISO(todayISO(), -29)} to={todayISO()} /></div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
         <Card title="Top sellers — last 30 days"><RankBars data={d.top_items.map((x) => ({ ...x, revenue: num(x.revenue) }))} /></Card>

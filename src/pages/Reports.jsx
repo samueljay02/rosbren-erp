@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { ReturnsReport } from '../components/ReturnsReport';
 import { Printer } from 'lucide-react';
 import { api } from '../lib/api';
 import { useData, useLookups } from '../lib/hooks';
@@ -7,13 +9,15 @@ import { TimeLines, Bars, RankBars, SERIES } from '../components/charts';
 import { money, fmt, num, pct, d, todayISO, addDaysISO } from '../lib/format';
 
 export default function Reports() {
-  const [tab, setTab] = useState('sales');
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState(params.get('tab') || 'sales');
   const [range, setRange] = useState([addDaysISO(todayISO(), -29), todayISO()]);
   return (
-    <Page title="Management Reports" subtitle="Sales trends, best sellers, low stock with order suggestions, stock by location and supplier performance."
+    <Page title="Management Reports" subtitle="Sales trends, best sellers, returns & exchanges, low stock with order suggestions, stock by location and supplier performance."
       actions={<><DateRange from={range[0]} to={range[1]} onChange={(a, b) => setRange([a, b])} /><Btn variant="secondary" icon={Printer} onClick={() => window.print()}>Print</Btn></>}>
-      <Tabs value={tab} onChange={setTab} tabs={[{ value: 'sales', label: 'Sales by day / week' }, { value: 'items', label: 'Top sellers & categories' }, { value: 'low', label: 'Low stock & order suggestions' }, { value: 'loc', label: 'Inventory by location' }, { value: 'sup', label: 'Supplier performance' }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ value: 'sales', label: 'Sales by day / week' }, { value: 'items', label: 'Top sellers & categories' }, { value: 'returns', label: 'Returns & exchanges' }, { value: 'low', label: 'Low stock & order suggestions' }, { value: 'loc', label: 'Inventory by location' }, { value: 'sup', label: 'Supplier performance' }]} />
       {(tab === 'sales' || tab === 'items') && <Sales range={range} tab={tab} />}
+      {tab === 'returns' && <ReturnsReport range={range} />}
       {tab === 'low' && <LowStock />}
       {tab === 'loc' && <ByLocation />}
       {tab === 'sup' && <SupplierPerf />}

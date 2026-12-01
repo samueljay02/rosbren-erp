@@ -1641,6 +1641,57 @@ begin
   ));
 end $$;
 
+-- ---------- returns & exchanges report ----------------------------------
+create or replace function get_returns_report(p_from date, p_to date) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform require_staff();
+  return (
+  with r as (select * from returns where return_date::date between p_from and p_to),
+  rl as (select rl.*, r.return_date, r.return_type, coalesce(rl.reason_code, r.reason_code) rc, i.name, i.category
+         from return_lines rl join r on r.id = rl.return_id join items i on i.id = rl.item_id),
+  rin as (select * from rl where direction = 'in'),
+  rev as (select coalesce(sum(sl.line_total),0) v, coalesce(sum(sl.qty) filter (where i.item_type <> 'service'),0) u
+          from sale_lines sl join sales s on s.id = sl.sale_id join items i on i.id = sl.item_id where s.sale_date::date between p_from and p_to)
+  select jsonb_build_object(
+    'totals', jsonb_build_object(
+       'returns', (select count(*) from r),
+       'refunds', (select count(*) from r where return_type = 'Return'),
+       'exchanges', (select count(*) from r where return_type = 'Exchange'),
+       'units', coalesce((select sum(qty) from rin),0),
+       'value', coalesce((select sum(line_total) from rin),0),
+       'refunded', coalesce((select sum(refund_total - replacement_total) from r where net_amount < 0),0),
+       'restocked', coalesce((select sum(qty) from rin where disposition = 'restock'),0),
+       'written_off', coalesce((select sum(qty) from rin where disposition is distinct from 'restock'),0),
+       'write_off_cost', coalesce((select sum(line_cost) from rin where disposition is distinct from 'restock'),0),
+       'quality', coalesce((select sum(qty) from rin join reason_codes c on c.code = rin.rc where c.is_quality),0),
+       'return_rate_pct', (select round(100 * coalesce((select sum(line_total) from rin),0) / nullif(v,0), 2) from rev),
+       'sales_value', (select v from rev)),
+    'daily', coalesce((select jsonb_agg(jsonb_build_object('date', d, 'returns', coalesce(a.n,0), 'value', coalesce(b.v,0)) order by d)
+         from (select g::date d from generate_series(p_from, p_to, interval '1 day') g) days
+         left join (select return_date::date dd, count(*) n from r group by 1) a on a.dd = days.d
+         left join (select return_date::date dd, sum(line_total) v from rin group by 1) b on b.dd = days.d), '[]'),
+    'by_reason', coalesce((select jsonb_agg(jsonb_build_object('code', rc, 'name', coalesce(c.description, rc, 'No reason given'), 'quality', coalesce(c.is_quality,false), 'units', u, 'value', v, 'n', n) order by u desc)
+         from (select rc, sum(qty) u, sum(line_total) v, count(distinct return_id) n from rin group by 1) x left join reason_codes c on c.code = x.rc), '[]'),
+    'by_item', coalesce((select jsonb_agg(jsonb_build_object('item_id', item_id, 'name', name, 'category', category, 'units', u, 'value', v, 'n', n,
+             'sold', sold, 'rate_pct', round(100 * u / nullif(sold,0), 1)) order by u desc)
+         from (select rin.item_id, rin.name, rin.category, sum(rin.qty) u, sum(rin.line_total) v, count(distinct rin.return_id) n,
+                 (select sum(sl.qty) from sale_lines sl join sales s on s.id = sl.sale_id where sl.item_id = rin.item_id and s.sale_date::date between p_from and p_to) sold
+               from rin group by 1,2,3 order by sum(rin.qty) desc limit 15) t), '[]'),
+    'by_type', coalesce((select jsonb_agg(jsonb_build_object('type', return_type, 'n', n, 'net', net) order by n desc)
+         from (select return_type, count(*) n, sum(net_amount) net from r group by 1) t), '[]'),
+    'by_location', coalesce((select jsonb_agg(jsonb_build_object('location', l.name, 'n', n, 'value', v) order by n desc)
+         from (select r.location_id, count(distinct r.id) n, sum(rin.line_total) v from r left join rin on rin.return_id = r.id group by 1) x join locations l on l.id = x.location_id), '[]'),
+    'recent', coalesce((select jsonb_agg(x order by x.return_date desc) from (
+         select r.id, r.return_number, r.return_date, r.return_type, r.net_amount, r.refund_total, r.replacement_total, r.user_name,
+                s.sale_number, coalesce(c.name, 'Walk-in') customer, coalesce(rc.description, r.reason_code) reason, l.name location,
+                (select string_agg(i.name || ' ×' || trim(to_char(rl.qty, 'FM999990.##')), ', ') from return_lines rl join items i on i.id = rl.item_id where rl.return_id = r.id and rl.direction = 'in') items
+         from r join sales s on s.id = r.sale_id left join customers c on c.id = r.customer_id
+         left join reason_codes rc on rc.code = r.reason_code join locations l on l.id = r.location_id
+         order by r.return_date desc limit 200) x), '[]')
+  ));
+end $$;
+
 -- ---------- dashboard ----------------------------------------------------
 create or replace function get_dashboard() returns jsonb
 language plpgsql stable security definer set search_path = public as $$

@@ -85,3 +85,10 @@ await q(`insert into auth.users(id,email,raw_user_meta_data) values ('00000000-0
 await as(ADMIN);
 ok('admin declines a request', await rpc(`select decline_staff_request('00000000-0000-0000-0000-0000000000d6')`));
 ok('declined: still customer, request cleared', (await q(`select role, staff_request from profiles where email='maybe@example.com'`))[0]);
+
+// returns report
+await as(STAFF);
+const rr = await rpc(`select get_returns_report(current_date - 200, current_date) r`);
+ok('returns report totals', rr.r?.totals);
+ok('returns report has reasons, items, log', { reasons: rr.r?.by_reason?.length, items: rr.r?.by_item?.length, log: rr.r?.recent?.length, first: rr.r?.recent?.[0]?.items });
+await as(CUST); ok('EXPECT DENY customer returns report', await rpc(`select get_returns_report(current_date - 30, current_date)`));
