@@ -84,6 +84,16 @@ function Strength({ password }) {
     </div>
   ) : null;
 }
+const RULES = [['At least 10 characters', (p) => p.length >= 10], ['An uppercase letter (A–Z)', (p) => /[A-Z]/.test(p)], ['A lowercase letter (a–z)', (p) => /[a-z]/.test(p)],
+  ['A number (0–9)', (p) => /\d/.test(p)], ['A symbol (e.g. ! # $ ?)', (p) => /[^A-Za-z0-9]/.test(p)]];
+function Checklist({ password, confirm }) {
+  return (
+    <ul className="mt-2 grid grid-cols-1 gap-x-4 gap-y-0.5 text-xs sm:grid-cols-2">
+      {RULES.map(([label, ok]) => <li key={label} className={ok(password) ? 'text-emerald-700' : 'text-slate-500'}>{ok(password) ? '✓' : '○'} {label}</li>)}
+      {confirm !== undefined && <li className={password && password === confirm ? 'text-emerald-700' : 'text-slate-500'}>{password && password === confirm ? '✓' : '○'} Both passwords match</li>}
+    </ul>
+  );
+}
 function PasswordInput(p) {
   const [show, setShow] = useState(false);
   return (
@@ -105,7 +115,7 @@ function Shell({ children }) {
           <h1 className="text-4xl font-black leading-tight">Every medicine, kit and shilling — <span className="text-accent-400">accounted for.</span></h1>
           <p className="mt-4 max-w-md text-brand-100">Pharmacy sales, inventory across the clinic, store room and mobile outreach unit, kit assembly, purchasing and financials in one secure system.</p>
         </div>
-        <div className="relative flex items-center gap-2 text-sm text-brand-100"><ShieldCheck size={16} />Protected with passwords, authenticator-app MFA, role-based access and audit logging.</div>
+        <div className="relative flex items-center gap-2 text-sm text-brand-100"><ShieldCheck size={16} />Protected with verified emails, strong passwords, role-based access and audit logging.</div>
       </div>
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="w-full max-w-md">
@@ -131,18 +141,30 @@ export function LoginScreen() {
       if (mode === 'signin') {
         await b.auth.signIn(f.email, f.password);
       } else if (mode === 'signup') {
+        if (!f.full_name.trim()) throw new Error('Please enter your full name.');
         const probs = passwordProblems(f.password);
-        if (probs.length) throw new Error('Password needs ' + probs.join(', '));
-        if (f.password !== f.confirm) throw new Error('Passwords do not match');
-        if (!f.full_name.trim()) throw new Error('Please enter your full name');
-        const r = await b.auth.signUp(f.email, f.password, { full_name: f.full_name.trim(), phone: f.phone, village: f.village });
-        if (!r.session) setMsg('Account created. Check your email to confirm your address, then sign in.');
+        if (probs.length) throw new Error('Your password still needs ' + probs.join(', ') + ' (see the checklist under the password).');
+        if (f.password !== f.confirm) throw new Error('The two passwords don’t match — retype the confirmation.');
+        const r = await b.auth.signUp(f.email.trim(), f.password, { full_name: f.full_name.trim(), phone: f.phone, village: f.village });
+        if (r?.user && Array.isArray(r.user.identities) && r.user.identities.length === 0) {
+          throw new Error('An account with this email already exists. Sign in instead, or use “Forgot password?”.');
+        }
+        if (!r.session) {
+          setMode('signin'); setF({ ...f, password: '', confirm: '' });
+          setMsg(`Account created! We sent a confirmation link to ${f.email.trim()}. Click it (check spam too), then come back here and sign in.`);
+        }
       } else {
         await b.auth.resetPassword(f.email);
         setMsg('If that email has an account, a password-reset link is on its way.');
       }
     } catch (e2) {
-      setErr(/Invalid login/i.test(e2.message) ? 'Incorrect email or password.' : e2.message);
+      const m = e2?.message || String(e2);
+      setErr(/Invalid login/i.test(m) ? 'Incorrect email or password.'
+        : /not confirmed/i.test(m) ? 'Please confirm your email first — click the link we emailed you (check spam), then sign in.'
+        : /rate limit|too many/i.test(m) ? 'Too many sign-up emails were sent in the last hour (Supabase free-plan limit). Please wait a few minutes and try again.'
+        : /already registered|already exists/i.test(m) ? 'An account with this email already exists. Sign in instead, or use “Forgot password?”.'
+        : /fetch|network/i.test(m) ? 'Can’t reach the database right now. Check your internet connection and try again.'
+        : m);
     } finally { setBusy(false); }
   };
   return (
@@ -163,10 +185,10 @@ export function LoginScreen() {
         <Field label="Email"><Input type="email" value={f.email} onChange={set('email')} required autoComplete="email" /></Field>
         {mode !== 'reset' && <Field label="Password">
           <PasswordInput value={f.password} onChange={set('password')} required autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} />
-          {mode === 'signup' && <Strength password={f.password} />}
+          {mode === 'signup' && <Checklist password={f.password} confirm={f.confirm} />}
         </Field>}
         {mode === 'signup' && <Field label="Confirm password"><PasswordInput value={f.confirm} onChange={set('confirm')} required autoComplete="new-password" /></Field>}
-        {err && <div className="flex items-start gap-2 rounded-lg bg-red-50 p-3 text-sm text-red-800"><AlertTriangle size={16} className="mt-0.5 shrink-0" />{err}</div>}
+        {err && <div role="alert" className="flex items-start gap-2 rounded-lg border-2 border-red-300 bg-red-50 p-3 text-sm font-bold text-red-800"><AlertTriangle size={18} className="mt-0.5 shrink-0" />{err}</div>}
         {msg && <div className="rounded-lg bg-brand-50 p-3 text-sm text-brand-800">{msg}</div>}
         <Btn type="submit" size="lg" className="w-full" busy={busy} icon={mode === 'signin' ? LogIn : mode === 'signup' ? UserPlus : KeyRound}>
           {mode === 'signin' ? 'Sign in' : mode === 'signup' ? 'Create account' : 'Send reset link'}
