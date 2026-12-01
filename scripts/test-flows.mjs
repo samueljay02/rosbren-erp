@@ -30,7 +30,7 @@ ok('EXPECT DENY over-return', await rpc(`select process_return($1)`, [{ sale_id:
 ok('return paracetamol', await rpc(`select process_return($1) r`, [{ sale_id: saleId, location_id: loc.MAIN, return_type: 'Return', reason_code: 'RT_NOT_NEEDED', lines: [{ sale_line_id: lines.find(l => l.sku === 'PH-001').id, qty: 1 }] }]));
 ok('transfer', await rpc(`select inv_transfer($1) r`, [{ item_id: ids['PH-001'], from_location_id: loc.STORE, to_location_id: loc.MOBILE, qty: 5, note: 'test' }]));
 ok('cycle count', await rpc(`select inv_adjust($1) r`, [{ item_id: ids['PH-003'], location_id: loc.MAIN, mode: 'count', qty: 3, reason_code: 'CYCLE_COUNT' }]));
-const so = await rpc(`select so_create($1) r`, [{ customer_id: (await q(`select id from customers where name like 'Kasana%'`))[0].id, location_id: loc.STORE, requested_date: '2026-12-01', lines: [{ item_id: ids['PH-043'], qty: 4 }] }]);
+const so = await rpc(`select so_create($1) r`, [{ customer_id: (await q(`select id from customers where name like 'Kasana%'`))[0].id, location_id: loc.STORE, requested_date: new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10), lines: [{ item_id: ids['PH-043'], qty: 4 }] }]);
 ok('SO create', so); ok('SO fulfill', (await rpc(`select so_fulfill($1) r`, [so.r.id])).r?.sale ?? 'err'); ok('SO close', await rpc(`select so_set_status($1,'Closed')`, [so.r.id]));
 const wo = await rpc(`select wo_create($1) r`, [{ item_id: ids['KIT-CHILD'], location_id: loc.STORE, qty: 10 }]); ok('WO create', wo);
 ok('WO start', await rpc(`select wo_start($1)`, [wo.r.id]));
@@ -53,7 +53,7 @@ ok('outreach prepare', await rpc(`select outreach_prepare((select min(id) from o
 ok('auto POs from suggestions', await rpc(`select create_pos_from_suggestions($1) r`, [{ source: 'MRP', lines: [{ item_id: ids['SU-009'], qty: 50 }, { item_id: ids['SU-006'], qty: 30 }, { item_id: ids['PH-010'], qty: 100 }] }]));
 await as(CUST);
 const cat = (await q(`select portal_catalog() r`))[0].r; ok('portal catalog', cat.length + ' items, first: ' + JSON.stringify(cat[0]));
-ok('portal order', await rpc(`select portal_place_order($1) r`, [{ location_id: loc.MAIN, requested_date: '2026-11-20', lines: [{ item_id: ids['PH-061'], qty: 2 }] }]));
+ok('portal order', await rpc(`select portal_place_order($1) r`, [{ location_id: loc.MAIN, requested_date: new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10), lines: [{ item_id: ids['PH-061'], qty: 2 }] }]));
 ok('portal my orders', (await rpc(`select portal_my_orders() r`)).r);
 ok('customer sees own SOs only', await rpc(`select count(*) n from sales_orders`));
 ok('EXPECT 0 customer reads sales', await rpc(`select count(*) n from sales`));
@@ -62,3 +62,9 @@ ok('pnl after', await rpc(`select (get_pnl(current_date, current_date)) r`));
 ok('activity', (await rpc(`select get_activity(null, 5) r`)).r.map(a => a.action));
 ok('security log', (await rpc(`select get_activity('security', 5) r`)).r.map(a => a.action + ': ' + a.details));
 const mrp = (await q(`select get_mrp_inputs() r`))[0].r; ok('mrp inputs', { demand: mrp.demand.length, receipts: mrp.receipts.length, prod: mrp.production.length, bom: mrp.bom.length });
+await as(STAFF);
+const kitId = ids['KIT-MAMA'];
+const orders = await rpc(`select create_orders_from_suggestions($1) r`, [{ source: 'ROP', lines: [{ item_id: ids['PH-010'], qty: 50 }, { item_id: ids['SU-009'], qty: 20 }, { item_id: kitId, qty: 12 }] }]);
+ok('create orders (buy + make)', orders.r ? { pos: orders.r.purchase_orders.map((p) => p.po_number + ' ' + p.supplier + ' ' + p.total), wos: orders.r.production_orders.map((w) => w.wo_number + ' ' + w.qty) } : orders);
+const rop = await rpc(`select apply_reorder_points($1) r`, [[{ item_id: ids['PH-010'], reorder_point: 77 }, { item_id: ids['PH-001'], reorder_point: (await q('select reorder_point from items where id=$1', [ids['PH-001']]))[0].reorder_point }]]);
+ok('apply ROP returns changes', rop.r ?? rop);

@@ -161,6 +161,9 @@ function Ledger() {
 function ItemDetail({ item, onClose }) {
   const L = useLookups();
   const { data } = useData(() => api.rpc('get_item_ledger', { p_item: item.id, p_limit: 60 }), [item.id]);
+  const { data: bom } = useData(() => api.select('bom_lines'), []);
+  const children = (bom || []).filter((b) => b.parent_item_id === item.id);
+  const parents = (bom || []).filter((b) => b.component_item_id === item.id);
   return (
     <Modal open onClose={onClose} title={item.name} wide>
       <div className="mb-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
@@ -168,6 +171,10 @@ function ItemDetail({ item, onClose }) {
         <div className="rounded-lg bg-brand-50 p-3"><div className="text-xs font-bold uppercase text-brand-700">Avg cost · Value</div><div className="font-black">{fmt(item.avg_cost)} · {money(item.value)}</div></div>
       </div>
       {num(item.backordered) > 0 && <p className="mb-3 flex items-center gap-2 rounded-lg bg-red-50 p-2 text-sm text-red-800"><AlertTriangle size={16} />{fmt(item.backordered)} backordered — estimated available {d(item.est_available_date)} ({item.eta_basis}).</p>}
+      {children.length > 0 && <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50/50 p-3 text-sm">
+        <div className="mb-1 font-black text-brand-800">Parent item — child components per 1 {item.uom}</div>
+        <ul className="grid gap-x-6 sm:grid-cols-2">{children.map((b) => <li key={b.id}>× {fmt(b.qty_per, 2)} {L.itemById[b.component_item_id]?.name}</li>)}</ul></div>}
+      {parents.length > 0 && <p className="mb-4 text-sm"><Badge color="gray">Child component</Badge> used in: {parents.map((b) => `${L.itemById[b.parent_item_id]?.name} (× ${fmt(b.qty_per, 2)})`).join(', ')}</p>}
       <div className="mb-1 text-xs font-bold uppercase text-slate-500">Recent movements · barcode {item.barcode}</div>
       {!data ? <Spinner /> : <Table search={false} rows={data} dense maxHeight={340} columns={[
         { key: 'created_at', label: 'When', render: (r) => dt(r.created_at) }, { key: 'location', label: 'Loc' },

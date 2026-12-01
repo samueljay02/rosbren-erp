@@ -39,9 +39,10 @@ export default function SalesOrders() {
     <Page title="Sales Orders" subtitle="Orders from health centres, VHTs, schools, NGOs and online pickup customers."
       actions={<Btn icon={Plus} onClick={() => setCreating(true)}>New sales order</Btn>}
       concept={<><p><b>Order lifecycle:</b> <i>Order Placed</i> → <i>Fulfilled</i> (goods leave stock and an invoice is created, recognising revenue and cost) → <i>Closed</i> (paid / complete). Open orders can be <i>Cancelled</i>.</p>
+        <p><b>Point-of-sale purchases are not sales orders</b> — they are paid and handed over immediately, so they never sit in an order queue. Every completed sale (POS counter sales and fulfilled orders) is listed under <b>Completed sales &amp; receipts</b>, where you can reopen any receipt.</p>
         <p>Open orders <b>allocate</b> stock: they reduce “available” quantity, show as <b>backorders</b> when stock is short, and are the <b>gross requirements that drive MRP</b>.</p></>}>
-      <Tabs value={tab} onChange={setTab} tabs={[...STATUSES.map((s) => ({ value: s, label: s, count: counts[s] })), { value: 'All', label: 'All', count: rows.length }]} />
-      <Card pad={false}>
+      <Tabs value={tab} onChange={setTab} tabs={[...STATUSES.map((s) => ({ value: s, label: s, count: counts[s] })), { value: 'All', label: 'All orders', count: rows.length }, { value: 'sales', label: 'Completed sales & receipts (incl. POS)' }]} />
+      {tab === 'sales' ? <CompletedSales /> : <Card pad={false}>
         <Table rows={shown} onRowClick={(r) => setOpenId(r.id)} csv="sales-orders.csv" initialSort={{ key: 'requested_date', dir: tab === 'Order Placed' ? 'asc' : 'desc' }}
           rowClass={(r) => (r.overdue ? 'bg-red-50/40' : '')}
           columns={[
@@ -56,7 +57,7 @@ export default function SalesOrders() {
             { key: 'stock', label: 'Stock', sortable: false, noExport: true, render: (r) => r.status !== 'Order Placed' ? '' : r.short.length ? <Badge color="red">Backordered</Badge> : r.kitShort.length ? <Badge color="amber">Needs kit build</Badge> : <Badge color="green">Ready</Badge> },
             { key: 'status', label: 'Status', render: (r) => <StatusBadge status={r.status} /> },
           ]} />
-      </Card>
+      </Card>}
       {creating && <CreateSO onClose={() => setCreating(false)} />}
       {open && <SODetail so={open} onClose={() => setOpenId(null)} />}
     </Page>
@@ -129,5 +130,29 @@ function CreateSO({ onClose }) {
       {lines.length > 0 && <p className="mt-2 text-right font-black text-brand-800">Order value {money(total)}</p>}
       <Field label="Notes" className="mt-3"><Textarea value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
     </Modal>
+  );
+}
+
+function CompletedSales() {
+  const L = useLookups();
+  const [receipt, setReceipt] = useState(null);
+  const [channel, setChannel] = useState('');
+  const { data } = useData(() => api.select('sales', { order: 'sale_date desc', limit: 1000 }));
+  if (!data || !L.ready) return <Spinner />;
+  const rows = data.filter((s) => !channel || s.channel === channel).map((s) => ({ ...s, customer: L.custById[s.customer_id]?.name || 'Walk-in', location: L.locById[s.location_id]?.name }));
+  return (
+    <Card pad={false} title="Completed sales (newest first)" actions={<Select value={channel} onChange={(e) => setChannel(e.target.value)} placeholder="All channels"
+      options={['POS', 'Sales Order', 'Portal'].map((c) => ({ value: c, label: c === 'POS' ? 'Point of Sale' : c === 'Portal' ? 'Online pickup' : 'Fulfilled sales orders' }))} className="w-56" />}>
+      <Table rows={rows} csv="completed-sales.csv" onRowClick={async (r) => setReceipt(await api.rpc('get_sale', { p_sale_id: r.id }))} columns={[
+        { key: 'sale_number', label: 'Receipt', render: (r) => <b className="text-brand-700">{r.sale_number}</b> },
+        { key: 'sale_date', label: 'Date & time', render: (r) => dt(r.sale_date) },
+        { key: 'channel', label: 'Channel', render: (r) => <Badge color={r.channel === 'POS' ? 'brand' : r.channel === 'Portal' ? 'violet' : 'blue'}>{r.channel === 'POS' ? 'Point of Sale' : r.channel}</Badge> },
+        { key: 'customer', label: 'Customer' }, { key: 'location', label: 'Location' },
+        { key: 'payment_method', label: 'Paid by' }, { key: 'cashier_name', label: 'Served by' },
+        { key: 'discount_total', label: 'Discounts', align: 'right', render: (r) => (num(r.discount_total) ? money(r.discount_total) : '—') },
+        { key: 'total', label: 'Total', align: 'right', render: (r) => <b>{money(r.total)}</b> },
+      ]} />
+      <Modal open={!!receipt} onClose={() => setReceipt(null)} title="Receipt" footer={<Btn icon={Printer} onClick={printReceipt}>Print</Btn>}><Receipt data={receipt} /></Modal>
+    </Card>
   );
 }

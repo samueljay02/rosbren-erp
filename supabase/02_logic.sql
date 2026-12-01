@@ -523,6 +523,35 @@ begin
   return v_res;
 end $$;
 
+-- Reorder / periodic-review screen: buy what we buy, build what we make.
+-- p: {source, lines:[{item_id, qty}]}
+-- returns {purchase_orders:[{id, po_number, supplier, lines, total}], production_orders:[{id, wo_number, item, qty}], skipped:[name]}
+create or replace function create_orders_from_suggestions(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare v_pos jsonb; v_po jsonb; v_out jsonb := '[]'::jsonb; v_wos jsonb := '[]'::jsonb; v_wo jsonb; k record; v_store int;
+begin
+  perform require_staff();
+  select id into v_store from locations where code = 'STORE';
+  v_pos := create_pos_from_suggestions(jsonb_build_object('source', coalesce(p->>'source','ROP'),
+             'lines', (select coalesce(jsonb_agg(l), '[]') from jsonb_array_elements(p->'lines') l
+                       join items i on i.id = (l->>'item_id')::int where i.item_type = 'purchased')));
+  for v_po in select * from jsonb_array_elements(v_pos) loop
+    v_out := v_out || jsonb_build_array(v_po || (select jsonb_build_object('supplier', s.name,
+               'lines', (select count(*) from purchase_order_lines where po_id = po.id),
+               'total', (select sum(qty_ordered * unit_cost) from purchase_order_lines where po_id = po.id))
+             from purchase_orders po join suppliers s on s.id = po.supplier_id where po.id = (v_po->>'id')::int));
+  end loop;
+  for k in select i.id, i.name, ceil((l->>'qty')::numeric) q from jsonb_array_elements(p->'lines') l
+           join items i on i.id = (l->>'item_id')::int where i.item_type = 'kit' and (l->>'qty')::numeric > 0 loop
+    v_wo := wo_create(jsonb_build_object('item_id', k.id, 'location_id', v_store, 'qty', k.q, 'due_date', current_date + 2,
+             'notes', 'Created from ' || coalesce(p->>'source','reorder point') || ' suggestion'));
+    v_wos := v_wos || jsonb_build_array(v_wo || jsonb_build_object('item', k.name, 'qty', k.q));
+  end loop;
+  return jsonb_build_object('purchase_orders', v_out, 'production_orders', v_wos,
+    'skipped', (select coalesce(jsonb_agg(i.name), '[]') from jsonb_array_elements(p->'lines') l join items i on i.id = (l->>'item_id')::int
+                where i.item_type = 'purchased' and i.preferred_supplier_id is null));
+end $$;
+
 -- ---------- periodic review -------------------------------------------
 create or replace function mark_reviewed(p_item_ids int[]) returns void
 language plpgsql security definer set search_path = public as $$
@@ -532,15 +561,21 @@ begin
   perform _log('Periodic review', array_length(p_item_ids,1) || ' items reviewed', 'review', null);
 end $$;
 
-create or replace function apply_reorder_points(p jsonb) returns void
+drop function if exists apply_reorder_points(jsonb);
+create or replace function apply_reorder_points(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare l jsonb;
+declare l jsonb; v_old numeric; v_changes jsonb := '[]'::jsonb; v_name text;
 begin
   perform require_staff();
   for l in select * from jsonb_array_elements(p) loop
-    update items set reorder_point = (l->>'reorder_point')::numeric where id = (l->>'item_id')::int;
+    select reorder_point, name into v_old, v_name from items where id = (l->>'item_id')::int;
+    if v_old is distinct from (l->>'reorder_point')::numeric then
+      update items set reorder_point = (l->>'reorder_point')::numeric where id = (l->>'item_id')::int;
+      v_changes := v_changes || jsonb_build_array(jsonb_build_object('item', v_name, 'old', v_old, 'new', (l->>'reorder_point')::numeric));
+    end if;
   end loop;
-  perform _log('Reorder points updated', jsonb_array_length(p) || ' items recalculated from sales history', 'review', null);
+  perform _log('Reorder points updated', jsonb_array_length(v_changes) || ' items recalculated from sales history', 'review', null);
+  return jsonb_build_object('changed', v_changes, 'unchanged', jsonb_array_length(p) - jsonb_array_length(v_changes));
 end $$;
 
 -- ---------- master data saves (with audit) -----------------------------

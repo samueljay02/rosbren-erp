@@ -4,6 +4,7 @@ import { api } from '../lib/api';
 import { useData, useLookups, useAction } from '../lib/hooks';
 import { Page, Card, Btn, Input, Modal, Spinner, Badge, Select } from '../components/ui';
 import { ItemSelect } from '../components/Scanner';
+import ProductStructure from '../components/ProductStructure';
 import { money, fmt, num, pct } from '../lib/format';
 
 export default function BOM() {
@@ -16,15 +17,17 @@ export default function BOM() {
   return (
     <Page title="Bills of Material" subtitle={`${parents.length} parent items assembled in-house from purchased components.`}
       actions={<Btn icon={Plus} onClick={() => setEdit({ parent: null, lines: [] })}>New BOM</Btn>}
-      concept={<><p>A <b>bill of materials</b> lists every component and the quantity needed per one parent. It drives three things: <b>production</b> (components issued per order), <b>assemble-to-order at POS</b>, and <b>MRP</b> (parent demand × qty-per = component <i>dependent demand</i>).</p>
+      concept={<><p>A <b>parent item</b> is something Rosbren assembles in-house (a kit). Its <b>child items</b> are the purchased components that go into it. A <b>bill of materials</b> lists every component and the quantity needed per one parent. It drives three things: <b>production</b> (components issued per order), <b>assemble-to-order at POS</b>, and <b>MRP</b> (parent demand × qty-per = component <i>dependent demand</i>).</p>
         <p>Shared components such as the kit bag and dispensing envelope appear in several BOMs — MRP adds their requirements together.</p></>}>
+      <ProductStructure />
+      <h2 className="mb-2 mt-2 text-sm font-bold uppercase tracking-wide text-slate-600">All parent items and their child components</h2>
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {parents.map((p) => {
           const lines = bom.filter((b) => b.parent_item_id === p.id);
           const cost = lines.reduce((a, b) => a + num(b.qty_per) * num(L.itemById[b.component_item_id]?.avg_cost), 0);
           return (
-            <Card key={p.id} title={p.name} actions={<Btn size="sm" variant="ghost" icon={Pencil} onClick={() => setEdit({ parent: p.id, lines: lines.map((l) => ({ component_item_id: l.component_item_id, qty_per: l.qty_per })) })}>Edit</Btn>}>
-              <table className="w-full text-sm"><tbody className="divide-y divide-slate-100">
+            <Card key={p.id} title={<span><span className="mr-1 rounded bg-brand-600 px-1.5 py-0.5 text-[10px] text-white">PARENT</span>{p.name}</span>} actions={<Btn size="sm" variant="ghost" icon={Pencil} onClick={() => setEdit({ parent: p.id, lines: lines.map((l) => ({ component_item_id: l.component_item_id, qty_per: l.qty_per })) })}>Edit</Btn>}>
+              <table className="w-full text-sm"><thead><tr className="text-left text-[11px] uppercase text-slate-500"><th className="pb-1">Child component</th><th className="pb-1 text-right">Qty per parent</th><th className="pb-1 pl-2 text-right">Cost</th></tr></thead><tbody className="divide-y divide-slate-100">
                 {lines.map((l) => { const c = L.itemById[l.component_item_id]; return (
                   <tr key={l.id}><td className="py-1.5">{c?.name}{usedIn(c?.id).length > 1 && <Badge color="gray" className="ml-1">shared</Badge>}</td><td className="py-1.5 text-right font-bold">× {fmt(l.qty_per, 2)}</td><td className="py-1.5 pl-2 text-right text-slate-500">{fmt(num(l.qty_per) * num(c?.avg_cost))}</td></tr>); })}
               </tbody></table>

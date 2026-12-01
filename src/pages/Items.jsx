@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
-import { useLookups } from '../lib/hooks';
+import { useLookups, useData } from '../lib/hooks';
+import { api } from '../lib/api';
 import { Page, Card, Btn, Table, Badge, Spinner } from '../components/ui';
 import RecordForm from '../components/RecordForm';
 import { fmt, num, pct } from '../lib/format';
@@ -8,7 +9,10 @@ import { fmt, num, pct } from '../lib/format';
 export default function Items() {
   const L = useLookups();
   const [edit, setEdit] = useState(null);
-  if (!L.ready) return <Spinner />;
+  const { data: bom } = useData(() => api.select('bom_lines'));
+  if (!L.ready || !bom) return <Spinner />;
+  const kids = (id) => bom.filter((b) => b.parent_item_id === id);
+  const parentsOf = (id) => bom.filter((b) => b.component_item_id === id).map((b) => L.itemById[b.parent_item_id]?.sku);
   const fields = [
     { key: 'sku', label: 'SKU' }, { key: 'barcode', label: 'Barcode (EAN-13)', hint: 'Scan an existing barcode or keep the generated one' },
     { key: 'name', label: 'Name', wide: true }, { key: 'category', label: 'Category' }, { key: 'uom', label: 'Unit of measure', default: 'pack' },
@@ -35,6 +39,10 @@ export default function Items() {
           { key: 'name', label: 'Item', render: (r) => <b>{r.name}</b> },
           { key: 'category', label: 'Category' },
           { key: 'item_type', label: 'Type', render: (r) => <Badge color={r.item_type === 'kit' ? 'brand' : r.item_type === 'service' ? 'violet' : 'gray'}>{r.item_type}</Badge> },
+          { key: 'bom', label: 'Parent / child', sortValue: (r) => (kids(r.id).length ? 0 : parentsOf(r.id).length ? 1 : 2),
+            csv: (r) => (kids(r.id).length ? `Parent (${kids(r.id).length} components)` : parentsOf(r.id).length ? `Child of ${parentsOf(r.id).join(' ')}` : ''),
+            render: (r) => kids(r.id).length ? <span title={kids(r.id).map((b) => `${b.qty_per} × ${L.itemById[b.component_item_id]?.name}`).join('\n')}><Badge color="brand">Parent</Badge> <span className="text-xs text-slate-500">{kids(r.id).length} children</span></span>
+              : parentsOf(r.id).length ? <span><Badge color="gray">Child</Badge> <span className="text-xs text-slate-500">of {parentsOf(r.id).join(', ')}</span></span> : '' },
           { key: 'barcode', label: 'Barcode', render: (r) => <span className="font-mono text-xs">{r.barcode}</span> },
           { key: 'price', label: 'Price', align: 'right', render: (r) => fmt(r.price) },
           { key: 'avg_cost', label: 'Avg cost', align: 'right', render: (r) => fmt(r.avg_cost) },

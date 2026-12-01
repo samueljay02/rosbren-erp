@@ -3,6 +3,8 @@ import { ShoppingBag, Factory, AlertTriangle, ChevronDown, ChevronRight } from '
 import { api } from '../lib/api';
 import { useData, useLookups, useAction } from '../lib/hooks';
 import { runMRP } from '../lib/mrp';
+import ProductStructure from '../components/ProductStructure';
+import ResultPanel from '../components/ResultPanel';
 import { Page, Card, Btn, Spinner, Badge, Stat, Table, cx } from '../components/ui';
 import { money, fmt, d, dShort } from '../lib/format';
 
@@ -11,15 +13,19 @@ export default function MRP() {
   const [netParents, setNetParents] = useState(true);
   const [expanded, setExpanded] = useState({});
   const [run, busy] = useAction();
+  const [result, setResult] = useState(null);
   const { data: input } = useData(() => api.rpc('get_mrp_inputs'));
   const plan = useMemo(() => (input ? runMRP(input, { netParents, weeks: 4 }) : null), [input, netParents]);
+  const usedIn = useMemo(() => {
+    const m = {}; (input?.bom || []).forEach((b) => { (m[b.component] ||= []).push(input.items.find((i) => i.id === b.parent)?.name.replace(/\s*\(.*\)$/, '')); }); return m;
+  }, [input]);
   if (!plan || !L.ready) return <Spinner />;
   const buys = plan.suggestions.filter((s) => s.action === 'Buy');
   const makes = plan.suggestions.filter((s) => s.action === 'Make');
   const late = plan.suggestions.filter((s) => s.late).length;
-  const createPOs = () => run(() => api.rpc('create_pos_from_suggestions', { p: { source: 'MRP', send: false, lines: buys.map((b) => ({ item_id: b.item_id, qty: b.qty })) } }), (r) => `${r.length} draft purchase orders created — review them under Purchase Orders`);
-  const createWOs = async () => {
-    for (const m of makes) await api.rpc('wo_create', { p: { item_id: m.item_id, location_id: L.locations.find((l) => l.code === 'STORE')?.id, qty: m.qty, due_date: m.need_date, notes: 'Planned by MRP' } });
+  const createOrders = async (list) => {
+    const r = await run(() => api.rpc('create_orders_from_suggestions', { p: { source: 'MRP', lines: list.map((b) => ({ item_id: b.item_id, qty: b.qty })) } }));
+    if (r) setResult({ kind: 'orders', ...r });
   };
   const toggle = (id) => setExpanded((e) => ({ ...e, [id]: !e[id] }));
   return (
@@ -35,6 +41,8 @@ export default function MRP() {
         <p>Change anything upstream — place a sales order, receive a PO, finish a production order — and this plan recalculates instantly.</p></>}
       actions={<label className="flex cursor-pointer items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm font-bold ring-1 ring-slate-300">
         <input type="checkbox" checked={netParents} onChange={(e) => setNetParents(e.target.checked)} />Net parent kits on hand first</label>}>
+      <ProductStructure />
+      {result && <ResultPanel result={result} onClose={() => setResult(null)} />}
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Open order demand lines" value={input.demand.length} sub={`${new Set(input.demand.map((x) => x.so_number)).size} sales orders`} />
         <Stat label="Planned kit builds" value={makes.length} sub={`${fmt(makes.reduce((a, b) => a + b.qty, 0))} kits`} tone="brand" />
@@ -43,8 +51,8 @@ export default function MRP() {
       </div>
 
       <Card title="Suggested orders" className="mb-4" pad={false} actions={<>
-        <Btn size="sm" variant="secondary" icon={Factory} disabled={!makes.length} busy={busy} onClick={() => run(createWOs, `${makes.length} production orders created`)}>Create production orders</Btn>
-        <Btn size="sm" icon={ShoppingBag} disabled={!buys.length} busy={busy} onClick={createPOs}>Create draft POs</Btn></>}>
+        <Btn size="sm" variant="secondary" icon={Factory} disabled={!makes.length} busy={busy} onClick={() => createOrders(makes)}>Create production orders ({makes.length})</Btn>
+        <Btn size="sm" icon={ShoppingBag} disabled={!buys.length} busy={busy} onClick={() => createOrders(buys)}>Create draft POs ({buys.length})</Btn></>}>
         <Table rows={plan.suggestions.map((s, i) => ({ ...s, id: i }))} search={false} csv="mrp-suggestions.csv" initialSort={{ key: 'order_by', dir: 'asc' }} columns={[
           { key: 'action', label: 'Action', render: (r) => <Badge color={r.action === 'Make' ? 'brand' : 'blue'}>{r.action}</Badge> },
           { key: 'name', label: 'Item', render: (r) => <b>{r.name}</b> },
@@ -72,9 +80,9 @@ export default function MRP() {
                   <tr key={r.id} className={cx('cursor-pointer border-t-2 border-slate-200', r.level === 0 ? 'bg-brand-50/60' : 'bg-white')} onClick={() => toggle(r.id)}>
                     <td className="px-3 py-2" colSpan={2}><span className="flex items-center gap-1.5 font-bold">{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                       {r.level === 1 && <span className="text-slate-400">└</span>}{r.name}
-                      <Badge color={r.level === 0 ? 'brand' : 'gray'}>{r.level === 0 ? 'Level 0 · kit' : 'Level 1'}</Badge>
+                      <Badge color={r.level === 0 ? 'brand' : 'gray'}>{r.level === 0 ? 'PARENT · level 0' : 'CHILD · level 1'}</Badge>
                       {r.past_due && <Badge color="red"><AlertTriangle size={11} />past-due demand</Badge>}</span>
-                      <span className="ml-6 text-xs text-slate-500">On hand {fmt(r.on_hand)} · lead time {r.lead_time_days} d{r.supplier_name ? ` · ${r.supplier_name}` : ''}</span></td>
+                      <span className="ml-6 text-xs text-slate-500">On hand {fmt(r.on_hand)} · lead time {r.lead_time_days} d{r.supplier_name ? ` · ${r.supplier_name}` : ''}{r.level === 1 && usedIn[r.id] ? ` · child of: ${usedIn[r.id].join(', ')}` : ''}</span></td>
                     {r.planned_release.map((v, i) => <td key={i} className="px-3 py-2 text-right text-xs">{v > 0 && <Badge color={r.level === 0 ? 'brand' : 'blue'}>release {fmt(v)}</Badge>}</td>)}
                   </tr>,
                   ...(open ? rowsDef.map(([label, vals]) => (

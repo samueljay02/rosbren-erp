@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, ShoppingBag, CheckSquare, Save } from 'lucide-react';
+import ResultPanel from '../components/ResultPanel';
 import { api } from '../lib/api';
 import { useData, useLookups, useAction } from '../lib/hooks';
 import { useAuth } from '../auth/Auth';
@@ -11,6 +12,7 @@ export default function Replenishment() {
   const auth = useAuth();
   const [tab, setTab] = useState('reorder');
   const [sel, setSel] = useState({});
+  const [result, setResult] = useState(null);
   const [detail, setDetail] = useState(null);
   const [run, busy] = useAction();
   const { data } = useData(() => api.rpc('get_replenishment'));
@@ -23,7 +25,22 @@ export default function Replenishment() {
   const changedRop = items.filter((i) => num(i.calc_rop) !== num(i.reorder_point));
   const shown = tab === 'reorder' ? reorder : tab === 'review' ? review : items;
   const qtyFor = (i) => (tab === 'review' ? num(i.periodic_qty) : num(i.suggested_qty) || num(i.eoq));
-  const chosen = shown.filter((i) => sel[i.id] && qtyFor(i) > 0);
+  const picked = shown.filter((i) => sel[i.id]);
+  const target = picked.length ? picked : shown;   // nothing ticked → act on every row in this tab
+  const scope = picked.length ? `${picked.length} selected` : `all ${shown.length}`;
+  const orderable = target.filter((i) => qtyFor(i) > 0);
+  const applyRop = async () => {
+    const r = await run(() => api.rpc('apply_reorder_points', { p: target.map((i) => ({ item_id: i.id, reorder_point: num(i.calc_rop) })) }));
+    if (r) { setSel({}); setResult({ kind: 'rop', ...r }); }
+  };
+  const createOrders = async () => {
+    const r = await run(() => api.rpc('create_orders_from_suggestions', { p: { source: tab === 'review' ? 'Periodic Review' : 'ROP', lines: orderable.map((i) => ({ item_id: i.id, qty: qtyFor(i) })) } }));
+    if (r) { setSel({}); setResult({ kind: 'orders', ...r }); }
+  };
+  const markReviewed = async () => {
+    const r = await run(() => api.rpc('mark_reviewed', { p_item_ids: target.map((i) => i.id) }));
+    if (r) { setSel({}); setResult({ kind: 'reviewed', count: target.length }); }
+  };
   const saveSettings = () => run(() => api.rpc('save_settings', { p: { ordering_cost: String(s.ordering_cost), holding_cost_pct: String(s.holding_cost_pct), service_level_z: String(s.z), review_period_days: String(s.review_period_days), demand_lookback_days: String(s.lookback_days) } }), 'Policy saved — EOQ and reorder points recalculated');
   return (
     <Page title="Reorder Points & EOQ" subtitle={`Inventory policy computed from the last ${data.settings.lookback_days} days of sales history (including kit demand exploded to components).`}
@@ -49,12 +66,14 @@ export default function Replenishment() {
         <Stat label="Suggested order value" value={money(reorder.reduce((a, i) => a + num(i.suggested_qty) * num(i.avg_cost), 0))} />
       </div>
       <Tabs value={tab} onChange={(t) => { setTab(t); setSel({}); }} tabs={[{ value: 'reorder', label: 'Reorder now', count: reorder.length }, { value: 'review', label: 'Periodic review', count: review.length }, { value: 'all', label: 'All items', count: items.length }]} />
-      <Card pad={false} actions={<div className="flex flex-wrap gap-2">
-        <Btn size="sm" variant="secondary" onClick={() => setSel(Object.fromEntries(shown.map((i) => [i.id, true])))}>Select all</Btn>
-        <Btn size="sm" variant="secondary" icon={RefreshCw} busy={busy} disabled={!Object.values(sel).some(Boolean)} onClick={() => run(() => api.rpc('apply_reorder_points', { p: shown.filter((i) => sel[i.id]).map((i) => ({ item_id: i.id, reorder_point: num(i.calc_rop) })) }), 'Reorder points updated from history')}>Apply calculated ROP</Btn>
-        {tab === 'review' && <Btn size="sm" variant="secondary" icon={CheckSquare} busy={busy} disabled={!Object.values(sel).some(Boolean)} onClick={() => run(() => api.rpc('mark_reviewed', { p_item_ids: shown.filter((i) => sel[i.id]).map((i) => i.id) }), 'Marked as reviewed')}>Mark reviewed</Btn>}
-        <Btn size="sm" icon={ShoppingBag} busy={busy} disabled={!chosen.filter((i) => i.preferred_supplier_id).length}
-          onClick={() => run(() => api.rpc('create_pos_from_suggestions', { p: { source: tab === 'review' ? 'Periodic Review' : 'ROP', lines: chosen.filter((i) => i.preferred_supplier_id).map((i) => ({ item_id: i.id, qty: qtyFor(i) })) } }), (r) => `${r.length} draft POs created (grouped by supplier)`)}>Create draft POs</Btn>
+      {result && <ResultPanel result={result} onClose={() => setResult(null)} />}
+      <Card pad={false} actions={<div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-slate-500">{picked.length ? `${picked.length} ticked` : 'Tick rows, or act on all rows'}</span>
+        {picked.length > 0 ? <Btn size="sm" variant="ghost" onClick={() => setSel({})}>Clear</Btn>
+          : <Btn size="sm" variant="ghost" onClick={() => setSel(Object.fromEntries(shown.map((i) => [i.id, true])))}>Tick all</Btn>}
+        <Btn size="sm" variant="secondary" icon={RefreshCw} busy={busy} disabled={!target.length} onClick={applyRop}>Apply calculated ROP ({scope})</Btn>
+        {tab === 'review' && <Btn size="sm" variant="secondary" icon={CheckSquare} busy={busy} disabled={!target.length} onClick={markReviewed}>Mark reviewed ({scope})</Btn>}
+        <Btn size="sm" icon={ShoppingBag} busy={busy} disabled={!orderable.length} onClick={createOrders}>Create orders ({orderable.length})</Btn>
       </div>} title={tab === 'review' ? 'Order-up-to quantities' : 'Continuous review (ROP / EOQ)'}>
         <Table rows={shown} csv="replenishment.csv" dense onRowClick={setDetail} initialSort={{ key: 'order_by_date', dir: 'asc' }} columns={[
           { key: 'sel', label: '', sortable: false, noExport: true, render: (r) => <input type="checkbox" checked={!!sel[r.id]} onClick={(e) => e.stopPropagation()} onChange={(e) => setSel({ ...sel, [r.id]: e.target.checked })} aria-label="Select" /> },

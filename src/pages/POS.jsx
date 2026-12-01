@@ -126,6 +126,7 @@ export default function POS() {
       <Modal open={!!receipt} onClose={() => setReceipt(null)} title="Sale complete"
         footer={<><Btn variant="secondary" onClick={() => setReceipt(null)}>New sale</Btn><Btn icon={Printer} onClick={printReceipt}>Print receipt</Btn></>}>
         <div className="max-h-[60vh] overflow-y-auto rounded-lg border border-slate-200"><Receipt data={receipt} /></div>
+        <p className="mt-3 text-xs text-slate-500">Stock, revenue and cost of goods are already updated. Find this receipt any time under <b>Sales Orders → Completed sales &amp; receipts</b>.</p>
       </Modal>
     </Page>
   );
