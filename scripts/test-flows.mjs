@@ -68,3 +68,20 @@ const orders = await rpc(`select create_orders_from_suggestions($1) r`, [{ sourc
 ok('create orders (buy + make)', orders.r ? { pos: orders.r.purchase_orders.map((p) => p.po_number + ' ' + p.supplier + ' ' + p.total), wos: orders.r.production_orders.map((w) => w.wo_number + ' ' + w.qty) } : orders);
 const rop = await rpc(`select apply_reorder_points($1) r`, [[{ item_id: ids['PH-010'], reorder_point: 77 }, { item_id: ids['PH-001'], reorder_point: (await q('select reorder_point from items where id=$1', [ids['PH-001']]))[0].reorder_point }]]);
 ok('apply ROP returns changes', rop.r ?? rop);
+// staff access request workflow
+await q('reset role');
+const REQ = '00000000-0000-0000-0000-0000000000d4';
+await q(`insert into auth.users(id,email,raw_user_meta_data) values ($1,'newstaff@example.com','{"full_name":"New Staffer","staff_request":"storekeeper","staff_note":"Store room, Mon-Fri"}')`, [REQ]);
+ok('sign-up with staff request stays customer', (await q(`select role, staff_request, staff_request_note from profiles where id=$1`, [REQ]))[0]);
+await q(`insert into auth.users(id,email,raw_user_meta_data) values ('00000000-0000-0000-0000-0000000000d5','sneaky@example.com','{"full_name":"Sneaky","staff_request":"admin"}')`);
+ok('cannot request admin', (await q(`select role, staff_request from profiles where email='sneaky@example.com'`))[0]);
+await as(STAFF); ok('EXPECT DENY pharmacist approves request', await rpc(`select set_user_role($1,'storekeeper')`, [REQ]));
+ok('EXPECT DENY pharmacist declines request', await rpc(`select decline_staff_request($1)`, [REQ]));
+await as(ADMIN); ok('dashboard shows pending staff', (await rpc(`select get_dashboard()->'pending_staff' r`)).r);
+ok('admin approves', await rpc(`select set_user_role($1,'storekeeper')`, [REQ]));
+ok('approved: role set, request cleared', (await q(`select role, staff_request from profiles where id=$1`, [REQ]))[0]);
+await q('reset role');
+await q(`insert into auth.users(id,email,raw_user_meta_data) values ('00000000-0000-0000-0000-0000000000d6','maybe@example.com','{"full_name":"Maybe Staff","staff_request":"manager"}')`);
+await as(ADMIN);
+ok('admin declines a request', await rpc(`select decline_staff_request('00000000-0000-0000-0000-0000000000d6')`));
+ok('declined: still customer, request cleared', (await q(`select role, staff_request from profiles where email='maybe@example.com'`))[0]);

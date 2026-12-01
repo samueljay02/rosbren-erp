@@ -37,6 +37,7 @@ export default function Dashboard() {
         </Card>
         <Card title="Needs attention">
           <ul className="space-y-2 text-sm">
+            {d.pending_staff > 0 && <Alert onClick={() => nav('/users')} color="violet">{d.pending_staff} staff access request{d.pending_staff === 1 ? '' : 's'} waiting for approval</Alert>}
             {d.below_rop > 0 && <Alert onClick={() => nav('/replenishment')} color="amber">{d.below_rop} items at or below reorder point</Alert>}
             {d.out_of_stock > 0 && <Alert onClick={() => nav('/inventory')} color="red">{d.out_of_stock} items out of stock</Alert>}
             {d.late_pos > 0 && <Alert onClick={() => nav('/purchasing')} color="red">{d.late_pos} purchase orders are late</Alert>}

@@ -36,6 +36,10 @@ create table if not exists profiles (
   created_at timestamptz not null default now(),
   last_login_at timestamptz
 );
+-- staff access requests: a new sign-up can ASK for a staff role; only an admin can grant it
+alter table profiles add column if not exists staff_request text check (staff_request in ('pharmacist','storekeeper','manager'));
+alter table profiles add column if not exists staff_request_note text;
+alter table profiles add column if not exists staff_requested_at timestamptz;
 
 -- ---------- Master data -------------------------------------------------
 create table if not exists locations (
@@ -419,9 +423,11 @@ $$;
 -- (an admin promotes staff in Users & Security). Customers get a linked customer record.
 create or replace function handle_new_user() returns trigger
 language plpgsql security definer set search_path = public as $$
-declare v_role text; v_cust int; v_name text;
+declare v_role text; v_cust int; v_name text; v_req text;
 begin
   v_name := coalesce(new.raw_user_meta_data ->> 'full_name', split_part(new.email, '@', 1));
+  v_req := nullif(new.raw_user_meta_data ->> 'staff_request', '');
+  if v_req not in ('pharmacist','storekeeper','manager') then v_req := null; end if;
   if not exists (select 1 from profiles where role = 'admin') then
     v_role := 'admin';
   else
@@ -430,9 +436,15 @@ begin
     values (v_name, 'Individual', new.email, new.raw_user_meta_data ->> 'phone', new.raw_user_meta_data ->> 'village')
     returning id into v_cust;
   end if;
-  insert into profiles(id, email, full_name, role, customer_id) values (new.id, new.email, v_name, v_role, v_cust);
+  if v_role = 'admin' then v_req := null; end if;
+  insert into profiles(id, email, full_name, role, customer_id, staff_request, staff_request_note, staff_requested_at)
+  values (new.id, new.email, v_name, v_role, v_cust, v_req, left(new.raw_user_meta_data ->> 'staff_note', 300), case when v_req is not null then now() end);
   insert into activity_log(user_id, user_name, action, details, category)
   values (new.id, v_name, 'Account created', 'New ' || v_role || ' account: ' || new.email, 'security');
+  if v_req is not null then
+    insert into activity_log(user_id, user_name, action, details, category)
+    values (new.id, v_name, 'Staff access requested', new.email || ' asked for ' || v_req || ' access — awaiting admin approval', 'security');
+  end if;
   return new;
 end $$;
 
@@ -506,7 +518,7 @@ revoke all on all tables in schema public from anon;
 do $$
 declare t text;
 begin
-  foreach t in array array['inventory','sales','sales_orders','purchase_orders','production_orders','returns',
+  foreach t in array array['profiles','inventory','sales','sales_orders','purchase_orders','production_orders','returns',
                            'transfers','activity_log','items','po_receipts','outreach_events','expenses','settings']
   loop
     begin
@@ -1157,9 +1169,23 @@ begin
   if not (is_service_context() or (app_role() = 'admin' and mfa_ok())) then raise exception 'Only an admin can change roles'; end if;
   if p_user = auth.uid() and p_role <> 'admin' then raise exception 'You cannot remove your own admin role'; end if;
   update profiles set role = p_role,
-    customer_id = case when p_role = 'customer' then customer_id else null end
+    customer_id = case when p_role = 'customer' then customer_id else null end,
+    staff_request = case when p_role = 'customer' then staff_request end,
+    staff_request_note = case when p_role = 'customer' then staff_request_note end,
+    staff_requested_at = case when p_role = 'customer' then staff_requested_at end
   where id = p_user;
   perform _log('Role changed', (select email from profiles where id = p_user) || ' → ' || p_role, 'user', null, 'security');
+end $$;
+
+create or replace function decline_staff_request(p_user uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_p record;
+begin
+  if not (is_service_context() or (app_role() = 'admin' and mfa_ok())) then raise exception 'Only an admin can review staff requests'; end if;
+  select * into v_p from profiles where id = p_user;
+  if v_p.staff_request is null then raise exception 'No pending request for this account'; end if;
+  update profiles set staff_request = null, staff_request_note = null, staff_requested_at = null where id = p_user;
+  perform _log('Staff request declined', v_p.email || ' (asked for ' || v_p.staff_request || ') stays a customer', 'user', null, 'security');
 end $$;
 
 create or replace function list_users() returns jsonb
@@ -1634,6 +1660,7 @@ begin
     'out_of_stock', (select count(*) from items i join _positions() p on p.item_id = i.id where i.active and p.on_hand <= 0),
     'open_sales_orders', (select count(*) from sales_orders where status = 'Order Placed'),
     'portal_orders_open', (select count(*) from sales_orders where status = 'Order Placed' and channel = 'Portal'),
+    'pending_staff', case when is_manager() then (select count(*) from profiles where staff_request is not null and role = 'customer') else 0 end,
     'open_pos', (select count(*) from purchase_orders where status in ('Order Sent','Partially Received')),
     'late_pos', (select count(*) from purchase_orders where status in ('Order Sent','Partially Received') and expected_date < current_date),
     'wo_in_progress', (select count(*) from production_orders where status = 'In Progress'),

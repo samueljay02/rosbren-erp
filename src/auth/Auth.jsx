@@ -129,7 +129,7 @@ function Shell({ children }) {
 
 export function LoginScreen() {
   const [mode, setMode] = useState('signin');
-  const [f, setF] = useState({ email: '', password: '', confirm: '', full_name: '', phone: '', village: '' });
+  const [f, setF] = useState({ email: '', password: '', confirm: '', full_name: '', phone: '', village: '', isStaff: false, staff_request: 'pharmacist', staff_note: '' });
   const [err, setErr] = useState(''); const [msg, setMsg] = useState(sessionStorage.getItem('signout-reason') || '');
   const [busy, setBusy] = useState(false);
   useEffect(() => { sessionStorage.removeItem('signout-reason'); }, []);
@@ -145,13 +145,13 @@ export function LoginScreen() {
         const probs = passwordProblems(f.password);
         if (probs.length) throw new Error('Your password still needs ' + probs.join(', ') + ' (see the checklist under the password).');
         if (f.password !== f.confirm) throw new Error('The two passwords don’t match — retype the confirmation.');
-        const r = await b.auth.signUp(f.email.trim(), f.password, { full_name: f.full_name.trim(), phone: f.phone, village: f.village });
+        const r = await b.auth.signUp(f.email.trim(), f.password, { full_name: f.full_name.trim(), phone: f.phone, village: f.village, ...(f.isStaff ? { staff_request: f.staff_request, staff_note: f.staff_note.trim() } : {}) });
         if (r?.user && Array.isArray(r.user.identities) && r.user.identities.length === 0) {
           throw new Error('An account with this email already exists. Sign in instead, or use “Forgot password?”.');
         }
         if (!r.session) {
           setMode('signin'); setF({ ...f, password: '', confirm: '' });
-          setMsg(`Account created! We sent a confirmation link to ${f.email.trim()}. Click it (check spam too), then come back here and sign in.`);
+          setMsg(`Account created! We sent a confirmation link to ${f.email.trim()}. Click it (check spam too), then come back here and sign in.${f.isStaff ? ' Your staff access request has been sent to the administrator — until it is approved you will see the customer view.' : ''}`);
         }
       } else {
         await b.auth.resetPassword(f.email);
@@ -188,6 +188,26 @@ export function LoginScreen() {
           {mode === 'signup' && <Checklist password={f.password} confirm={f.confirm} />}
         </Field>}
         {mode === 'signup' && <Field label="Confirm password"><PasswordInput value={f.confirm} onChange={set('confirm')} required autoComplete="new-password" /></Field>}
+        {mode === 'signup' && (
+          <div className={cx('rounded-lg border p-3', f.isStaff ? 'border-brand-300 bg-brand-50/60' : 'border-slate-200')}>
+            <label className="flex cursor-pointer items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-0.5" checked={f.isStaff} onChange={(e) => setF({ ...f, isStaff: e.target.checked })} />
+              <span><b>I work at Rosbren — request staff access</b><span className="block text-xs text-slate-500">An administrator must approve it. Until then your account works as a customer account.</span></span>
+            </label>
+            {f.isStaff && (
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <Field label="Role requested">
+                  <select value={f.staff_request} onChange={set('staff_request')} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+                    <option value="pharmacist">Pharmacist — sales, returns, stock</option>
+                    <option value="storekeeper">Store keeper — stock, production, purchasing</option>
+                    <option value="manager">Manager — also finance & settings</option>
+                  </select>
+                </Field>
+                <Field label="Note for the admin (optional)"><Input value={f.staff_note} onChange={set('staff_note')} maxLength={300} placeholder="e.g. new pharmacy assistant" /></Field>
+              </div>
+            )}
+          </div>
+        )}
         {err && <div role="alert" className="flex items-start gap-2 rounded-lg border-2 border-red-300 bg-red-50 p-3 text-sm font-bold text-red-800"><AlertTriangle size={18} className="mt-0.5 shrink-0" />{err}</div>}
         {msg && <div className="rounded-lg bg-brand-50 p-3 text-sm text-brand-800">{msg}</div>}
         <Btn type="submit" size="lg" className="w-full" busy={busy} icon={mode === 'signin' ? LogIn : mode === 'signup' ? UserPlus : KeyRound}>

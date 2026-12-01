@@ -638,9 +638,23 @@ begin
   if not (is_service_context() or (app_role() = 'admin' and mfa_ok())) then raise exception 'Only an admin can change roles'; end if;
   if p_user = auth.uid() and p_role <> 'admin' then raise exception 'You cannot remove your own admin role'; end if;
   update profiles set role = p_role,
-    customer_id = case when p_role = 'customer' then customer_id else null end
+    customer_id = case when p_role = 'customer' then customer_id else null end,
+    staff_request = case when p_role = 'customer' then staff_request end,
+    staff_request_note = case when p_role = 'customer' then staff_request_note end,
+    staff_requested_at = case when p_role = 'customer' then staff_requested_at end
   where id = p_user;
   perform _log('Role changed', (select email from profiles where id = p_user) || ' → ' || p_role, 'user', null, 'security');
+end $$;
+
+create or replace function decline_staff_request(p_user uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_p record;
+begin
+  if not (is_service_context() or (app_role() = 'admin' and mfa_ok())) then raise exception 'Only an admin can review staff requests'; end if;
+  select * into v_p from profiles where id = p_user;
+  if v_p.staff_request is null then raise exception 'No pending request for this account'; end if;
+  update profiles set staff_request = null, staff_request_note = null, staff_requested_at = null where id = p_user;
+  perform _log('Staff request declined', v_p.email || ' (asked for ' || v_p.staff_request || ') stays a customer', 'user', null, 'security');
 end $$;
 
 create or replace function list_users() returns jsonb

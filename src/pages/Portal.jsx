@@ -38,6 +38,10 @@ export default function Portal() {
         </div>
       </header>
       <main className="mx-auto max-w-6xl px-4 py-6">
+        {auth.profile?.staff_request && (
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <b>Staff access requested ({auth.profile.staff_request === 'storekeeper' ? 'Store keeper' : auth.profile.staff_request[0].toUpperCase() + auth.profile.staff_request.slice(1)}).</b> An administrator will review it. Once approved, sign out and back in to open the staff system.
+          </div>)}
         <Tabs value={tab} onChange={setTab} tabs={[{ value: 'shop', label: 'Shop & check availability' }, { value: 'cart', label: 'Pickup cart', count: cart.length }, { value: 'orders', label: 'My orders', count: orders?.length }, { value: 'account', label: 'Account security' }]} />
         {tab === 'shop' && (!catalog ? <Spinner /> : <>
           <div className="mb-4 flex flex-wrap gap-2">

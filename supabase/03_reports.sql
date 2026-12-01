@@ -390,6 +390,7 @@ begin
     'out_of_stock', (select count(*) from items i join _positions() p on p.item_id = i.id where i.active and p.on_hand <= 0),
     'open_sales_orders', (select count(*) from sales_orders where status = 'Order Placed'),
     'portal_orders_open', (select count(*) from sales_orders where status = 'Order Placed' and channel = 'Portal'),
+    'pending_staff', case when is_manager() then (select count(*) from profiles where staff_request is not null and role = 'customer') else 0 end,
     'open_pos', (select count(*) from purchase_orders where status in ('Order Sent','Partially Received')),
     'late_pos', (select count(*) from purchase_orders where status in ('Order Sent','Partially Received') and expected_date < current_date),
     'wo_in_progress', (select count(*) from production_orders where status = 'In Progress'),

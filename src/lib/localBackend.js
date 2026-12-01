@@ -83,13 +83,24 @@ export async function createLocalBackend(emit) {
       async getSession() { return session; },
       onChange(cb) { authListeners.add(cb); return () => authListeners.delete(cb); },
       async signIn(email) {
-        const u = DEMO_USERS.find((x) => x.email === email.trim().toLowerCase());
+        let u = DEMO_USERS.find((x) => x.email === email.trim().toLowerCase());
+        if (!u) {
+          const r = await serial(() => db.query('select id, email from auth.users where lower(email) = lower($1)', [email.trim()]));
+          if (r.rows[0]) u = { id: r.rows[0].id, email: r.rows[0].email };
+        }
         if (!u) throw new Error('Offline mode: use one of the demo accounts listed below');
         session = { user: { id: u.id, email: u.email } };
         sessionStorage.setItem('local-session', JSON.stringify(session));
         await serial(applyClaims); authListeners.forEach((cb) => cb(session));
       },
-      async signUp() { throw new Error('Sign-up is disabled in offline mode'); },
+      async signUp(email, _password, meta) {
+        // offline test mode: create the account instantly (no email, no password check)
+        const exists = (await serial(() => db.query('select 1 from auth.users where lower(email) = lower($1)', [email]))).rows.length;
+        if (exists) return { user: { identities: [] }, session: null };
+        const id = crypto.randomUUID();
+        await serial(() => db.query('insert into auth.users(id, email, raw_user_meta_data) values ($1, $2, $3)', [id, email.toLowerCase(), JSON.stringify(meta || {})]));
+        return { user: { id, identities: [{}] }, session: null };
+      },
       async signOut() { session = null; sessionStorage.removeItem('local-session'); await serial(applyClaims); authListeners.forEach((cb) => cb(null)); },
       async resetPassword() {}, async updatePassword() {},
       async aal() { return { currentLevel: 'aal2', nextLevel: 'aal2' }; },
