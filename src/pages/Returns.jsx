@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useAuth } from '../auth/Auth';
 import { Search, Undo2, Repeat, Trash2, ShieldAlert, PackageCheck } from 'lucide-react';
 import { api } from '../lib/api';
+import { isLoose, packSize, soldQty, unitWord } from '../lib/units';
 import { useData, useLookups, useAction } from '../lib/hooks';
 import { Page, Card, Btn, Field, Input, Select, Table, StatusBadge, Badge, Textarea, Tabs, Modal, Stat, cx } from '../components/ui';
 import { ScanInput, CameraScanner } from '../components/Scanner';
@@ -58,15 +59,16 @@ function ReturnForm({ sale, onDone }) {
   const isQuality = reasons.find((r) => r.code === reason)?.is_quality;
   const taxRate = Number(L.setting?.tax_rate || 0.18);
   const lines = sale.lines.filter((l) => L.itemById[l.item_id]?.item_type !== 'service');
+  const mult = (l) => (isLoose(L.itemById[l?.item_id]) ? packSize(L.itemById[l.item_id]) : 1);   // tablets per packet
   const calc = useMemo(() => {
-    let refund = 0; for (const l of lines) { const q = num(sel[l.id]?.qty); if (q > 0) refund += ((num(l.line_total) + num(l.tax_amount)) / num(l.qty)) * q; }
+    let refund = 0; for (const l of lines) { const q = num(sel[l.id]?.qty) / mult(l); if (q > 0) refund += ((num(l.line_total) + num(l.tax_amount)) / num(l.qty)) * q; }
     const replacement = repl.reduce((a, r) => a + num(r.qty) * num(r.item.price) * (r.item.taxable ? 1 + taxRate : 1), 0);
     return { refund, replacement, net: replacement - refund };
   }, [sel, repl, lines, taxRate]);
   const submit = async () => {
     const r = await run(() => api.rpc('process_return', { p: {
       sale_id: sale.sale.id, location_id: Number(loc), return_type: type, reason_code: reason, notes,
-      lines: Object.entries(sel).filter(([, v]) => num(v.qty) > 0).map(([id, v]) => ({ sale_line_id: Number(id), qty: num(v.qty), disposition: isQuality ? 'write_off' : (v.disposition || 'restock') })),
+      lines: Object.entries(sel).filter(([, v]) => num(v.qty) > 0).map(([id, v]) => ({ sale_line_id: Number(id), qty: Math.round((num(v.qty) / mult(lines.find((x) => x.id === Number(id)))) * 10000) / 10000, disposition: isQuality ? 'write_off' : (v.disposition || 'restock') })),
       replacements: type === 'Exchange' ? repl.map((x) => ({ item_id: x.item.id, qty: num(x.qty) })) : [] } }),
     (r) => `${r.return_number}: ${r.net_amount < 0 ? 'refund ' + money(-r.net_amount) : r.net_amount > 0 ? 'customer pays ' + money(r.net_amount) : 'even exchange'}`);
     if (r) onDone();
@@ -77,10 +79,10 @@ function ReturnForm({ sale, onDone }) {
         <table className="min-w-full text-sm">
           <thead className="bg-slate-50 text-left text-xs font-bold uppercase text-slate-500"><tr><th className="px-3 py-2">Item</th><th className="px-3 py-2 text-right">Sold</th><th className="px-3 py-2 text-right">Paid / unit</th><th className="px-3 py-2 text-right">Returnable</th><th className="px-3 py-2">Return qty</th><th className="px-3 py-2">Disposition</th></tr></thead>
           <tbody className="divide-y divide-slate-100">{lines.map((l) => {
-            const left = num(l.qty) - num(l.returned_qty); const s = sel[l.id] || {};
+            const u = mult(l); const left = Math.round((num(l.qty) - num(l.returned_qty)) * u); const s = sel[l.id] || {};   // tablets for loose items
             return <tr key={l.id} className={left <= 0 ? 'opacity-50' : ''}>
-              <td className="px-3 py-2 font-bold">{l.name}</td><td className="px-3 py-2 text-right">{fmt(l.qty)}</td>
-              <td className="px-3 py-2 text-right">{fmt((num(l.line_total) + num(l.tax_amount)) / num(l.qty))}</td>
+              <td className="px-3 py-2 font-bold">{l.name}</td><td className="px-3 py-2 text-right">{soldQty(L.itemById[l.item_id], l.qty)}</td>
+              <td className="px-3 py-2 text-right">{fmt((num(l.line_total) + num(l.tax_amount)) / num(l.qty) / u, u > 1 ? 1 : 0)}{u > 1 && <div className="text-[11px] text-slate-500">per {unitWord(L.itemById[l.item_id], 1)}</div>}</td>
               <td className="px-3 py-2 text-right">{fmt(left)}</td>
               <td className="px-3 py-2"><Input type="number" min="0" max={left} disabled={left <= 0} value={s.qty || ''} onChange={(e) => setSel({ ...sel, [l.id]: { ...s, qty: Math.min(left, Math.max(0, Number(e.target.value))) } })} className="w-20" /></td>
               <td className="px-3 py-2">{isQuality
@@ -123,7 +125,7 @@ function History({ hist }) {
   const L = useLookups();
   const rows = hist.rets.map((r) => {
     const ls = hist.lines.filter((l) => l.return_id === r.id);
-    return { ...r, items: ls.map((l) => `${l.direction === 'in' ? '↩' : '→'} ${fmt(l.qty)} ${L.itemById[l.item_id]?.name}${l.disposition === 'write_off' ? ' (written off)' : l.disposition === 'quarantine' ? ' (to quarantine)' : ''}`).join('; '),
+    return { ...r, items: ls.map((l) => `${l.direction === 'in' ? '↩' : '→'} ${soldQty(L.itemById[l.item_id], l.qty)} ${L.itemById[l.item_id]?.name}${l.disposition === 'write_off' ? ' (written off)' : l.disposition === 'quarantine' ? ' (to quarantine)' : ''}`).join('; '),
       reason: L.reasons.find((x) => x.code === r.reason_code), customer: L.custById[r.customer_id]?.name };
   });
   return (

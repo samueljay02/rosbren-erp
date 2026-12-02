@@ -192,6 +192,7 @@ begin
   where c.sku in ('PH-006','PH-007','PH-019','PH-029','PH-054','PH-080');
 
   update items i set barcode = r.barcode from _real r where r.sku = i.sku and i.barcode <> r.barcode;
+  perform _apply_pack_sizes();   -- tablets/capsules: 100 per packet (05_units.sql)
 
   -- kits assembled in-house (parents with bills of materials)
   insert into items(sku, barcode, name, category, uom, item_type, description, price, lead_time_days, shelf, impact_label) values

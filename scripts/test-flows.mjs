@@ -162,3 +162,19 @@ await as(STAFF);
   ok('short at counter but Store has it → transfer, no PO', { main: mainQ, store: storeQ, action: tr.r?.shortages?.[0]?.action, ERROR: storeQ > 1 && tr.r?.shortages?.[0]?.action !== 'transfer' ? 'wrong' : undefined });
   const kit = await rpc(`select auto_reorder_shortage($1) r`, [{ location_id: loc.MAIN, source: 'test', lines: [{ item_id: ids['KIT-MAL'], qty: 5000 }] }]);
   ok('kit short → orders its components', { components: kit.r?.shortages?.map((x) => `${x.sku}:${x.action}`), pos: kit.r?.purchase_orders?.length }); }
+
+// packets & tablets: tablets are fractions of a packet
+await as(STAFF);
+{ const it = (await q(`select id, price, pack_size, unit_name from items where sku='PH-001'`))[0];
+  ok('Paracetamol is 100 tablets per packet', { pack_size: it.pack_size, unit: it.unit_name, ERROR: Number(it.pack_size) === 100 ? undefined : 'not set' });
+  const m0 = Number(await oh('PH-001', 'MAIN'));
+  const sale = await rpc(`select pos_checkout($1) r`, [{ location_id: loc.MAIN, payment_method: 'Cash', lines: [{ item_id: it.id, qty: 0.2 }] }]);
+  const m1 = Number(await oh('PH-001', 'MAIN'));
+  const line = sale.r?.lines?.[0];
+  ok('sell 20 tablets → 0.2 packet off the shelf, priced per tablet', { before: m0, after: m1, line_total: line?.line_total, expect: Number(it.price) * 0.2,
+    ERROR: Math.abs(m0 - m1 - 0.2) < 1e-6 && Math.abs(Number(line?.line_total) - Number(it.price) * 0.2) < 0.01 ? undefined : 'wrong' });
+  const ret = await rpc(`select process_return($1) r`, [{ sale_id: sale.r.sale.id, location_id: loc.MAIN, return_type: 'Return', reason_code: 'RT_WRONG', lines: [{ sale_line_id: line.id, qty: 0.05 }] }]);
+  ok('return 5 tablets', { refund: ret.r?.refund_total, shelf: Number(await oh('PH-001', 'MAIN')), ERROR: Math.abs(Number(await oh('PH-001', 'MAIN')) - (m1 + 0.05)) < 1e-6 ? undefined : 'wrong' });
+  const s0 = Number(await oh('PH-001', 'STORE'));
+  await rpc(`select inv_transfer($1)`, [{ item_id: it.id, from_location_id: loc.STORE, to_location_id: loc.MAIN, qty: 1 }]);
+  ok('1 packet Store → Pharmacy = +100 tablets', { store: [s0, Number(await oh('PH-001', 'STORE'))], main_tabs: Math.round(Number(await oh('PH-001', 'MAIN')) * 100) }); }

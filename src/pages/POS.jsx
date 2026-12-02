@@ -2,6 +2,7 @@ import { useMemo, useState, useEffect } from 'react';
 import { Trash2, Minus, Plus, CheckCircle2, Printer, Stethoscope, FlaskConical, ShoppingCart } from 'lucide-react';
 import { api } from '../lib/api';
 import { autoReorder } from '../lib/autoReorder';
+import { isLoose, toPackets, unitsLabel, unitWord, unitPrice } from '../lib/units';
 import { useData, useLookups, useAction, useToast } from '../lib/hooks';
 import { Page, Card, Btn, Field, Input, Select, Modal, Badge, cx } from '../components/ui';
 import { ScanInput } from '../components/Scanner';
@@ -30,13 +31,15 @@ export default function POS() {
     if (i >= 0) { const n = [...c]; n[i] = { ...n[i], qty: n[i].qty + qty }; return n; }
     return [...c, { item: it, qty, disc: 0 }];
   });
+  // loose tablets/capsules are entered in tablets; the database is told the share of a packet
+  const base = (l) => (isLoose(l.item) ? toPackets(l.item, l.qty) : num(l.qty));
   const upd = (i, patch) => setCart((c) => c.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const selectCustomer = (id) => { setCust(id); const c = L.custById?.[id]; setOdisc(c ? num(c.discount_pct) : 0); };
 
   const calc = useMemo(() => {
     let sub = 0, disc = 0, tax = 0;
     const lines = cart.map((l) => {
-      const gross = l.qty * num(l.item.price);
+      const gross = base(l) * num(l.item.price);   // tablets are priced as a share of the packet price
       let d = (gross * num(l.disc)) / 100; d += ((gross - d) * num(odisc)) / 100;
       const net = gross - d; const t = l.item.taxable ? net * taxRate : 0;
       sub += gross; disc += d; tax += t;
@@ -46,7 +49,7 @@ export default function POS() {
   }, [cart, odisc, taxRate]);
 
   const checkout = async () => {
-    const lines = cart.map((l) => ({ item_id: l.item.id, qty: num(l.qty), discount_pct: num(l.disc) }));
+    const lines = cart.map((l) => ({ item_id: l.item.id, qty: Math.round(base(l) * 10000) / 10000, discount_pct: num(l.disc) }));
     const r = await run(async () => {
       try {
         return await api.rpc('pos_checkout', { p: {
@@ -90,18 +93,19 @@ export default function POS() {
                 <th className="px-3 py-2 text-center">Disc %</th><th className="px-3 py-2 text-right">Line total</th><th /></tr></thead>
               <tbody className="divide-y divide-slate-100">
                 {cart.map((l, i) => {
-                  const avail = onHand[l.item.id] ?? 0; const short = l.item.item_type !== 'service' && l.qty > avail;
+                  const avail = onHand[l.item.id] ?? 0; const short = l.item.item_type !== 'service' && base(l) > avail + 1e-9;
                   return (
                     <tr key={l.item.id}>
                       <td className="px-3 py-2"><div className="font-bold">{l.item.name}</div>
-                        <div className="flex items-center gap-2 text-xs text-slate-500">{l.item.sku}{l.item.item_type !== 'service' && <span>· {fmt(avail)} on hand</span>}
+                        <div className="flex items-center gap-2 text-xs text-slate-500">{l.item.sku}{l.item.item_type !== 'service' && <span>· {isLoose(l.item) ? unitsLabel(l.item, avail) : fmt(avail)} on hand</span>}
                           {l.item.taxable && <Badge color="gray">VAT</Badge>}
                           {short && (l.item.item_type === 'kit' ? <Badge color="violet">will auto-assemble {fmt(l.qty - Math.max(avail, 0))}</Badge> : <Badge color="red">insufficient stock</Badge>)}</div></td>
                       <td className="px-3 py-2"><div className="flex items-center justify-center gap-1">
                         <button className="rounded bg-slate-100 p-1" onClick={() => upd(i, { qty: Math.max(1, l.qty - 1) })} aria-label="Decrease"><Minus size={14} /></button>
                         <input value={l.qty} onChange={(e) => upd(i, { qty: Math.max(0, Number(e.target.value) || 0) })} className="w-14 rounded border border-slate-300 py-1 text-center" aria-label="Quantity" />
-                        <button className="rounded bg-slate-100 p-1" onClick={() => upd(i, { qty: l.qty + 1 })} aria-label="Increase"><Plus size={14} /></button></div></td>
-                      <td className="px-3 py-2 text-right tabular-nums">{fmt(l.item.price)}</td>
+                        <button className="rounded bg-slate-100 p-1" onClick={() => upd(i, { qty: l.qty + 1 })} aria-label="Increase"><Plus size={14} /></button></div>
+                        {isLoose(l.item) && <div className="mt-0.5 text-center text-[11px] font-semibold text-slate-500">{unitWord(l.item, l.qty)}</div>}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{isLoose(l.item) ? <>{fmt(unitPrice(l.item), 1)}<div className="text-[11px] text-slate-500">per {unitWord(l.item, 1)}</div></> : fmt(l.item.price)}</td>
                       <td className="px-3 py-2 text-center"><input value={l.disc} onChange={(e) => upd(i, { disc: e.target.value })} className="w-14 rounded border border-slate-300 py-1 text-center" aria-label="Line discount" /></td>
                       <td className="px-3 py-2 text-right font-bold tabular-nums">{fmt(calc.lines[i].net + calc.lines[i].t)}</td>
                       <td className="px-2"><button onClick={() => setCart(cart.filter((_, j) => j !== i))} className="text-slate-400 hover:text-red-600" aria-label="Remove"><Trash2 size={16} /></button></td>

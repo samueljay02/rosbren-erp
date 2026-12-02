@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import JsBarcode from 'jsbarcode';
 import { fmt, dt, num } from '../lib/format';
 import Logo from './Logo';
+import { useLookups } from '../lib/hooks';
+import { isLoose, toUnits, unitWord, packSize } from '../lib/units';
 
 // Pick the symbology from the number itself: EAN-13 (most medicine boxes), UPC-A (US products), EAN-8, else Code 128
 export function barcodeFormat(v) {
@@ -25,6 +27,7 @@ export function BarcodeSvg({ value, height = 40, width = 1.6, format = 'CODE128'
 
 // Printable receipt (80mm thermal-printer friendly)
 export default function Receipt({ data }) {
+  const L = useLookups();
   if (!data) return null;
   const { sale: s, lines, company = {} } = data;
   return (
@@ -45,7 +48,7 @@ export default function Receipt({ data }) {
       {lines.map((l) => (
         <div key={l.id} className="mb-1">
           <div>{l.name}</div>
-          <div className="flex justify-between pl-2"><span>{fmt(l.qty)} × {fmt(l.unit_price)}{num(l.discount_amount) > 0 && ` (−${fmt(l.discount_amount)})`}{num(l.tax_amount) > 0 && ' T'}</span><span>{fmt(num(l.line_total) + num(l.tax_amount))}</span></div>
+          <div className="flex justify-between pl-2"><span>{(() => { const it = L.itemById?.[l.item_id]; return isLoose(it) ? `${fmt(toUnits(it, l.qty))} ${unitWord(it, toUnits(it, l.qty))} × ${fmt(num(l.unit_price) / packSize(it), 1)}` : `${fmt(l.qty)} × ${fmt(l.unit_price)}`; })()}{num(l.discount_amount) > 0 && ` (−${fmt(l.discount_amount)})`}{num(l.tax_amount) > 0 && ' T'}</span><span>{fmt(num(l.line_total) + num(l.tax_amount))}</span></div>
         </div>))}
       <div className="my-2 border-t border-dashed border-black" />
       <div className="flex justify-between"><span>Subtotal</span><span>{fmt(s.subtotal)}</span></div>
