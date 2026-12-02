@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
-import { ShoppingBag, Factory, AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
+import { ShoppingBag, Factory, AlertTriangle, ChevronDown, ChevronRight, Timer } from 'lucide-react';
 import { api } from '../lib/api';
 import { useData, useLookups, useAction } from '../lib/hooks';
-import { runMRP } from '../lib/mrp';
+import { runMRP, parentLeadTimes } from '../lib/mrp';
 import ProductStructure from '../components/ProductStructure';
 import ResultPanel from '../components/ResultPanel';
 import { Page, Card, Btn, Spinner, Badge, Stat, Table, cx } from '../components/ui';
@@ -19,6 +19,7 @@ export default function MRP() {
   const usedIn = useMemo(() => {
     const m = {}; (input?.bom || []).forEach((b) => { (m[b.component] ||= []).push(input.items.find((i) => i.id === b.parent)?.name.replace(/\s*\(.*\)$/, '')); }); return m;
   }, [input]);
+  const leadTimes = useMemo(() => (input && plan ? parentLeadTimes(input, plan) : []), [input, plan]);
   if (!plan || !L.ready) return <Spinner />;
   const buys = plan.suggestions.filter((s) => s.action === 'Buy');
   const makes = plan.suggestions.filter((s) => s.action === 'Make');
@@ -49,6 +50,8 @@ export default function MRP() {
         <Stat label="Planned purchases" value={buys.length} sub={money(buys.reduce((a, b) => a + b.est_cost, 0))} tone="brand" />
         <Stat label="Already late (expedite)" value={late} tone={late ? 'bad' : 'good'} sub="order-by date has passed" />
       </div>
+
+      <ParentLeadTimes rows={leadTimes} weeks={plan.weeks} />
 
       <Card title="Suggested orders" className="mb-4" pad={false} actions={<>
         <Btn size="sm" variant="secondary" icon={Factory} disabled={!makes.length} busy={busy} onClick={() => createOrders(makes)}>Create production orders ({makes.length})</Btn>
@@ -98,5 +101,52 @@ export default function MRP() {
         </div>
       </Card>
     </Page>
+  );
+}
+
+// Total lead time per parent + simple weekly view (demand, planned builds, projected balance) for the next 4 weeks
+function ParentLeadTimes({ rows, weeks }) {
+  const [open, setOpen] = useState(null);
+  return (
+    <Card className="mb-4" pad={false} title={<span className="flex items-center gap-2"><Timer size={16} />Parent items — total lead time & next 4 weeks</span>}>
+      <div className="overflow-x-auto">
+        <table className="min-w-full text-sm">
+          <thead className="bg-slate-50 text-left text-xs font-bold uppercase text-slate-500">
+            <tr>
+              <th className="px-3 py-2">Parent item</th>
+              <th className="px-3 py-2 text-right">On hand</th>
+              <th className="px-3 py-2 text-right">Assembly</th>
+              <th className="px-3 py-2">Slowest component</th>
+              <th className="px-3 py-2 text-right">Total lead time</th>
+              {weeks.map((w, i) => <th key={w} className="px-3 py-2 text-center">Wk {i + 1}<div className="font-normal normal-case text-slate-500">{dShort(w)}</div></th>)}
+              <th className="px-3 py-2">Start by</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {rows.map((r) => [
+              <tr key={r.id} className="cursor-pointer hover:bg-slate-50" onClick={() => setOpen(open === r.id ? null : r.id)}>
+                <td className="px-3 py-2"><span className="flex items-center gap-1">{open === r.id ? <ChevronDown size={14} /> : <ChevronRight size={14} />}<b>{r.name}</b></span><div className="pl-5 text-xs text-slate-500">{r.sku}</div></td>
+                <td className="px-3 py-2 text-right tabular-nums">{fmt(r.on_hand)}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{r.own_lt} d</td>
+                <td className="px-3 py-2">{r.critical ? <>{r.critical.name}<div className="text-xs text-slate-500">{r.critical.lt} d{r.critical.supplier ? ` · ${r.critical.supplier}` : ''}</div></> : '—'}</td>
+                <td className="px-3 py-2 text-right"><span className="rounded-md bg-brand-50 px-2 py-1 font-black tabular-nums text-brand-800 ring-1 ring-brand-200">{r.total_lt} days</span><div className="mt-1 text-[11px] text-slate-500">{r.own_lt} + {r.critical?.lt || 0}</div></td>
+                {r.demand.map((q, i) => (
+                  <td key={i} className={cx('px-3 py-2 text-center tabular-nums', q > 0 && 'bg-amber-50/60')}>
+                    <div className={q > 0 ? 'font-bold text-slate-900' : 'text-slate-300'}>{q > 0 ? fmt(q) : '—'}</div>
+                    {r.builds[i] > 0 && <div className="text-[11px] font-semibold text-brand-700">+{fmt(r.builds[i])} build</div>}
+                    <div className="text-[11px] text-slate-500">bal {fmt(r.balance[i])}</div>
+                  </td>))}
+                <td className="px-3 py-2">{r.start_by ? <span className={r.late ? 'font-bold text-red-700' : 'font-semibold'}>{d(r.start_by)}{r.late && <div className="text-[11px]">LATE — expedite</div>}</span> : <span className="text-slate-400">no demand</span>}</td>
+              </tr>,
+              open === r.id && <tr key={r.id + 'x'} className="bg-slate-50/60"><td colSpan={6 + weeks.length} className="px-8 py-2 text-xs text-slate-600">
+                <b>Components:</b> {r.components.map((c) => `${c.name} ×${fmt(c.qty_per)} (${c.lt} d)`).join(' · ')}
+                {r.first_need && <> — first needed {d(r.first_need)}; order the slowest component by <b>{d(r.start_by)}</b> so the {r.total_lt}-day chain finishes in time.</>}
+              </td></tr>,
+            ])}
+          </tbody>
+        </table>
+      </div>
+      <p className="border-t border-slate-100 px-3 py-2 text-xs text-slate-500">Each week shows <b>demand</b> from open sales orders, <b>+build</b> planned production, and the projected <b>balance</b> after that week. Total lead time = assembly time + the slowest component's lead time (the critical path). Start by = first need date − total lead time.</p>
+    </Card>
   );
 }

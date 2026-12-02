@@ -111,3 +111,45 @@ export function runMRP(input, { netParents = true, weeks = 4 } = {}) {
   }))).sort((a, b) => a.order_by.localeCompare(b.order_by));
   return { weeks: weekStarts.map(iso), rows, suggestions };
 }
+
+// Total (cumulative) lead time for every parent, plus a simple 4-week view of its quantities.
+//   Total lead time = parent's own make/assembly lead time + the longest lead time among its components
+//   (a component that is itself a parent contributes its own total lead time).
+//   "Start by" = first week's need date − total lead time: the last day to order the slowest component.
+export function parentLeadTimes(input, plan) {
+  const items = new Map(input.items.map((i) => [i.id, i]));
+  const kids = new Map();
+  for (const b of input.bom) { if (!kids.has(b.parent)) kids.set(b.parent, []); kids.get(b.parent).push({ id: b.component, qty_per: +b.qty_per }); }
+  const memo = new Map();
+  const total = (id, seen = new Set()) => {
+    if (memo.has(id)) return memo.get(id);
+    const own = +items.get(id)?.lead_time_days || 0;
+    if (!kids.has(id) || seen.has(id)) return { total: own, own, critical: null };
+    seen.add(id);
+    let crit = null;
+    for (const c of kids.get(id)) {
+      const t = total(c.id, seen).total;
+      if (!crit || t > crit.lt) crit = { id: c.id, name: items.get(c.id)?.name, lt: t, supplier: items.get(c.id)?.supplier_name };
+    }
+    const r = { total: own + (crit?.lt || 0), own, critical: crit };
+    memo.set(id, r); return r;
+  };
+  const rowsById = new Map(plan.rows.map((r) => [r.id, r]));
+  const today = toDate(input.today);
+  return [...kids.keys()].map((id) => {
+    const it = items.get(id); const lt = total(id); const r = rowsById.get(id);
+    const zero = [0, 0, 0, 0];
+    const demand = r?.gross || zero, builds = r?.planned_receipt || zero;
+    const balance = r?.projected || zero.map(() => Math.max(0, +it.on_hand));
+    const firstWeek = demand.findIndex((q) => q > 0);
+    const firstNeed = r?.sources?.length ? r.sources.map((s) => s.date).sort()[0] : null;
+    const startBy = firstNeed ? iso(addDays(firstNeed, -lt.total)) : null;
+    return {
+      id, sku: it.sku, name: it.name, uom: it.uom, on_hand: +it.on_hand,
+      own_lt: lt.own, critical: lt.critical, total_lt: lt.total,
+      components: (kids.get(id) || []).map((c) => ({ name: items.get(c.id)?.name, qty_per: c.qty_per, lt: total(c.id).total })),
+      demand, builds, balance, first_week: firstWeek, first_need: firstNeed, start_by: startBy,
+      late: !!startBy && toDate(startBy) < today,
+    };
+  }).sort((a, b) => (a.first_week < 0) - (b.first_week < 0) || (a.start_by || '9').localeCompare(b.start_by || '9') || a.name.localeCompare(b.name));
+}

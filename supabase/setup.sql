@@ -2007,7 +2007,7 @@ begin
     ('outreach_delivery_ratio','0.3','Mothers needing a birth kit','Share of expectant mothers near term at outreach','Outreach'),
     ('outreach_diarrhoea_ratio','0.15','Children with diarrhoea','Share of children expected to need ORS + zinc','Outreach'),
     ('require_staff_mfa','true','Require MFA for staff','Staff must verify an authenticator code (AAL2) before any data is returned','Security'),
-    ('idle_timeout_minutes','15','Auto sign-out after inactivity (minutes)',null,'Security')
+    ('idle_timeout_minutes','60','Auto sign-out after inactivity (minutes)','Signs a person out after this many minutes with no clicks, typing or scrolling','Security')
   on conflict (key) do nothing;
 
   -- ---------- locations ----------
