@@ -618,6 +618,9 @@ language plpgsql security definer set search_path = public as $$
 declare k text;
 begin
   perform require_manager();
+  if p ? 'timezone' and not exists (select 1 from pg_timezone_names where name = p->>'timezone') then
+    raise exception 'Unknown time zone %', p->>'timezone';
+  end if;
   for k in select jsonb_object_keys(p) loop
     update settings set value = p->>k where key = k;
   end loop;
@@ -739,4 +742,35 @@ begin
   if v_so.status <> 'Order Placed' then raise exception 'This order can no longer be cancelled'; end if;
   update sales_orders set status = 'Cancelled', cancelled_at = now() where id = p_so_id;
   perform _log('Online order cancelled by customer', v_so.so_number, 'sales_order', v_so.so_number);
+end $$;
+
+
+-- ---------- time zone ---------------------------------------------------
+-- Runs before every API request (PostgREST db-pre-request). Sets this request's time zone so
+-- current_date, now()::date and every ::date cast follow the clinic's time — or the viewer's
+-- chosen zone, sent by the app in the x-app-timezone header.
+create or replace function app_timezone() returns text
+language sql stable security definer set search_path = public as $$
+  select coalesce((select value from settings where key = 'timezone'), 'Africa/Kampala');
+$$;
+
+create or replace function pre_request() returns void
+language plpgsql security definer set search_path = public as $$
+declare v_tz text;
+begin
+  begin
+    v_tz := nullif(current_setting('request.headers', true)::json->>'x-app-timezone', '');
+  exception when others then v_tz := null;
+  end;
+  if v_tz is not null then
+    begin
+      perform set_config('timezone', v_tz, true);
+      return;
+    exception when others then null;   -- unknown zone name → fall back to clinic time
+    end;
+  end if;
+  begin
+    perform set_config('timezone', app_timezone(), true);
+  exception when others then perform set_config('timezone', 'Africa/Kampala', true);
+  end;
 end $$;

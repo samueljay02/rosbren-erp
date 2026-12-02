@@ -29,6 +29,14 @@ begin
   end loop;
 end $lock$;
 
+-- every API request (signed in or not) runs pre_request() first to set its time zone
+grant execute on function pre_request() to anon, authenticated;
+do $tz$ begin
+  execute 'alter role authenticator set pgrst.db_pre_request = ''public.pre_request''';
+  notify pgrst, 'reload config';
+exception when others then raise notice 'pre-request hook not set (%): run this file on Supabase to enable time zones', sqlerrm;
+end $tz$;
+
 `;
 out += '-- generate starting data (re-run any time to refresh history up to yesterday)\nselect reset_demo_data();\n';
 fs.writeFileSync(new URL('setup.sql', dir), out);

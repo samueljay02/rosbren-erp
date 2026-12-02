@@ -1,3 +1,4 @@
+import { getTz } from './time';
 // DEVELOPER OFFLINE MODE — runs the exact same SQL inside the browser (PGlite / WebAssembly Postgres).
 // Used for building & testing without a Supabase project. It is NOT included in production builds
 // (VITE_LOCAL_MODE=false removes this file from the bundle) and it has no real authentication.
@@ -57,7 +58,7 @@ export async function createLocalBackend(emit) {
         const keys = Object.keys(args);
         const sql = `select ${name}(${keys.map((k, i) => `${k} => $${i + 1}`).join(', ')}) as r`;
         const vals = keys.map((k) => (args[k] !== null && typeof args[k] === 'object' ? JSON.stringify(args[k]) : args[k]));
-        try { return (await db.query(sql, vals)).rows[0]?.r ?? null; }
+        try { await db.query(`select set_config('timezone', $1, false)`, [getTz()]); return (await db.query(sql, vals)).rows[0]?.r ?? null; }
         catch (e) { throw new Error(e.message); }
       });
     },

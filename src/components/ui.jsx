@@ -1,6 +1,6 @@
 import { useMemo, useState, useEffect } from 'react';
 import { X, ChevronUp, ChevronDown, Search, Loader2, AlertTriangle, Info, Download } from 'lucide-react';
-import { downloadCSV } from '../lib/format';
+import { downloadCSV, todayISO, addDaysISO } from '../lib/format';
 
 export const cx = (...a) => a.filter(Boolean).join(' ');
 
@@ -210,9 +210,7 @@ export function Table({ columns, rows, search = true, initialSort, onRowClick, e
 
 export function DateRange({ from, to, onChange, presets = true }) {
   const set = (days) => {
-    const t = new Date(); const f = new Date(); f.setDate(t.getDate() - days + 1);
-    const iso = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
-    onChange(iso(f), iso(t));
+    const t = todayISO(); onChange(addDaysISO(t, -days + 1), t);
   };
   return (
     <div className="flex flex-wrap items-center gap-2">

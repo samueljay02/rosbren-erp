@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Save, RotateCcw } from 'lucide-react';
 import { api } from '../lib/api';
+import { COMMON_ZONES, allZones, tzLabel, setClinicTz } from '../lib/time';
 import { useLookups, useAction } from '../lib/hooks';
 import { useAuth } from '../auth/Auth';
 import { Page, Card, Btn, Field, Input, Select, Spinner } from '../components/ui';
@@ -16,13 +17,14 @@ export default function SettingsPage() {
   const changed = Object.fromEntries(L.settings.filter((s) => vals[s.key] !== s.value).map((s) => [s.key, vals[s.key]]));
   return (
     <Page title="Settings" subtitle="Stored, editable parameters used by every calculation (EOQ, safety stock, tax, outreach ratios, security)."
-      actions={<Btn icon={Save} busy={busy} disabled={!Object.keys(changed).length} onClick={async () => { if (await run(() => api.rpc('save_settings', { p: changed }), 'Settings saved — all screens recalculate')) L.reload(); }}>Save {Object.keys(changed).length || ''} changes</Btn>}>
+      actions={<Btn icon={Save} busy={busy} disabled={!Object.keys(changed).length} onClick={async () => { if (await run(() => api.rpc('save_settings', { p: changed }), 'Settings saved — all screens recalculate')) { if (changed.timezone) setClinicTz(changed.timezone); L.reload(); } }}>Save {Object.keys(changed).length || ''} changes</Btn>}>
       <div className="grid gap-4 lg:grid-cols-2">
         {groups.map((g) => (
           <Card key={g} title={g}>
             <div className="space-y-3">{L.settings.filter((s) => s.category === g).map((s) => (
               <Field key={s.key} label={s.label || s.key} hint={s.description}>
-                {s.key === 'require_staff_mfa' ? <Select value={vals[s.key]} onChange={(e) => setVals({ ...vals, [s.key]: e.target.value })} options={[{ value: 'true', label: 'Required (recommended)' }, { value: 'false', label: 'Not required' }]} />
+                {s.key === 'timezone' ? <Select value={vals[s.key]} onChange={(e) => setVals({ ...vals, [s.key]: e.target.value })} options={[...new Set([vals[s.key], ...COMMON_ZONES, ...allZones()])].map((z) => ({ value: z, label: COMMON_ZONES.includes(z) || z === vals[s.key] ? tzLabel(z) : z.replace(/_/g, ' ') }))} />
+                : s.key === 'require_staff_mfa' ? <Select value={vals[s.key]} onChange={(e) => setVals({ ...vals, [s.key]: e.target.value })} options={[{ value: 'true', label: 'Required (recommended)' }, { value: 'false', label: 'Not required' }]} />
                   : <Input value={vals[s.key]} onChange={(e) => setVals({ ...vals, [s.key]: e.target.value })} />}
               </Field>))}</div>
           </Card>))}

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api, onDataChange } from './api';
+import { setClinicTz } from './time';
 
 // Fetch data and automatically re-fetch whenever ANY user changes data (Supabase Realtime).
 export function useData(fetcher, deps = [], { live = true } = {}) {
@@ -43,6 +44,7 @@ export function LookupsProvider({ children }) {
       setting: Object.fromEntries(settings.map((s) => [s.key, s.value])),
     };
   }, []);
+  useEffect(() => { if (data?.setting?.timezone) setClinicTz(data.setting.timezone); }, [data]);
   return <LookupCtx.Provider value={{ ...(data || {}), ready: !!data, reload }}>{children}</LookupCtx.Provider>;
 }
 export const useLookups = () => useContext(LookupCtx);

@@ -97,3 +97,12 @@ const rr = await rpc(`select get_returns_report(current_date - 200, current_date
 ok('returns report totals', rr.r?.totals);
 ok('returns report has reasons, items, log', { reasons: rr.r?.by_reason?.length, items: rr.r?.by_item?.length, log: rr.r?.recent?.length, first: rr.r?.recent?.[0]?.items });
 await as(CUST); ok('EXPECT DENY customer returns report', await rpc(`select get_returns_report(current_date - 30, current_date)`));
+
+// time zones: pre_request sets the request's zone from the header, else clinic time
+await as(STAFF);
+const tzq = async (hdr) => (await q(`select set_config('request.headers', $1, true), pre_request(), current_setting('timezone') tz, current_date::text today`, [JSON.stringify(hdr)]))[0];
+ok('pre_request: clinic default', await tzq({}));
+ok('pre_request: viewer zone header', await tzq({ 'x-app-timezone': 'America/Denver' }));
+const bad = await tzq({ 'x-app-timezone': 'Mars/Olympus' });
+ok('pre_request: bad zone falls back to clinic', { ...bad, ERROR: bad.tz === 'Africa/Kampala' ? undefined : 'no fallback' });
+ok('EXPECT DENY invalid clinic zone', await rpc(`select save_settings($1)`, [{ timezone: 'Nowhere/Land' }]));

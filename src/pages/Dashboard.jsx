@@ -6,7 +6,7 @@ import { useAuth } from '../auth/Auth';
 import { Page, Card, Stat, Spinner, ErrorBox, Badge } from '../components/ui';
 import { TimeLines, RankBars } from '../components/charts';
 import { ReturnsCard } from '../components/ReturnsReport';
-import { money, fmt, pct, dt, num, usd, todayISO, addDaysISO } from '../lib/format';
+import { money, fmt, pct, dt, num, usd, todayISO, addDaysISO, hourNow } from '../lib/format';
 
 export default function Dashboard() {
   const nav = useNavigate();
@@ -19,7 +19,7 @@ export default function Dashboard() {
   const vsLast = num(d.last_month_same_period) ? (100 * (num(d.mtd_revenue) - num(d.last_month_same_period))) / num(d.last_month_same_period) : null;
   const rate = Number(L.setting?.usd_rate || 3500);
   return (
-    <Page title={`Good ${new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}, ${auth.profile?.full_name?.split(' ')[0] || ''}`}
+    <Page title={`Good ${hourNow() < 12 ? 'morning' : hourNow() < 17 ? 'afternoon' : 'evening'}, ${auth.profile?.full_name?.split(' ')[0] || ''}`}
       subtitle="Live view of the pharmacy, stock, production, purchasing and money — every number is computed from transactions.">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat icon={Receipt} label="Today’s sales" value={money(d.today_revenue)} sub={`${d.today_transactions} transactions · ≈ ${usd(d.today_revenue, rate)}`} tone="brand" onClick={() => nav('/reports')} />

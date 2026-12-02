@@ -1,6 +1,7 @@
 // Data access layer. In production every call goes to Supabase (Postgres + Auth + Realtime).
 // All business rules run INSIDE the database (see supabase/*.sql), so every user sees the same truth.
 import { createClient } from '@supabase/supabase-js';
+import { requestTz } from './time';
 
 export const LOCAL = import.meta.env.VITE_LOCAL_MODE === 'true';
 // Connection settings: from build-time env vars (Vercel) or, for the single-file
@@ -28,7 +29,16 @@ async function getBackend() {
 }
 
 function createSupabaseBackend() {
-  const supabase = createClient(URL_, KEY, { auth: { persistSession: true, autoRefreshToken: true, storage: window.sessionStorage } });
+  // every request carries the viewer's chosen time zone (only when it differs from clinic time),
+  // so the database's "today" and report day boundaries match the clock on screen
+  const tzFetch = (input, init = {}) => {
+    const z = requestTz();
+    if (!z) return fetch(input, init);
+    const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
+    headers.set('x-app-timezone', z);
+    return fetch(input, { ...init, headers });
+  };
+  const supabase = createClient(URL_, KEY, { auth: { persistSession: true, autoRefreshToken: true, storage: window.sessionStorage }, global: { fetch: tzFetch } });
   let channel = null;
   return {
     supabase,

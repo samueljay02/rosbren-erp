@@ -1,3 +1,4 @@
+import { getTz } from './time';
 export const num = (v) => (v === null || v === undefined || v === '' ? 0 : Number(v));
 const nf0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const nf1 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
@@ -12,12 +13,26 @@ export const compact = (v) => {
   if (a >= 1e3) return (n / 1e3).toFixed(a >= 1e4 ? 0 : 1) + 'k';
   return nf0.format(n);
 };
-export const d = (v) => (v ? new Date(String(v).length === 10 ? v + 'T00:00:00' : v).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
-export const dShort = (v) => (v ? new Date(String(v).length === 10 ? v + 'T00:00:00' : v).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : '—');
-export const dt = (v) => (v ? new Date(v).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
-export const todayISO = () => { const x = new Date(); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
-export const addDaysISO = (s, n) => { const x = new Date(s + 'T00:00:00'); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
-export const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000);
+// ---- dates & times, always in the selected time zone (see lib/time.js) ----
+// A date-only value ("2026-12-03") is a calendar date and is never shifted between zones.
+const isDateOnly = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const toDateOnlyUTC = (v) => (v instanceof Date ? new Date(Date.UTC(v.getFullYear(), v.getMonth(), v.getDate())) : new Date(v + 'T00:00:00Z'));
+const fmtDate = (v, opts) => {
+  if (!v) return '—';
+  if (isDateOnly(v) || v instanceof Date) return toDateOnlyUTC(v).toLocaleDateString('en-GB', { ...opts, timeZone: 'UTC' });
+  const x = new Date(v); if (Number.isNaN(x.getTime())) return '—';
+  return x.toLocaleDateString('en-GB', { ...opts, timeZone: getTz() });
+};
+export const d = (v) => fmtDate(v, { day: '2-digit', month: 'short', year: 'numeric' });
+export const dShort = (v) => fmtDate(v, { day: '2-digit', month: 'short' });
+export const dt = (v) => (v ? new Date(v).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: getTz() }) : '—');
+export const timeOnly = (v = new Date(), withSeconds = false) => new Date(v).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', ...(withSeconds ? { second: '2-digit' } : {}), timeZone: getTz() });
+// calendar date of an instant in the selected zone, as YYYY-MM-DD
+export const isoInTz = (v = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: getTz(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(v));
+export const todayISO = () => isoInTz(new Date());
+export const hourNow = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone: getTz(), hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
+export const addDaysISO = (s, n) => { const x = new Date(s + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+export const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00:00Z') - new Date(a + 'T00:00:00Z')) / 86400000);
 export function downloadCSV(filename, rows, columns) {
   const cols = columns || Object.keys(rows[0] || {}).map((k) => ({ key: k, label: k }));
   const esc = (v) => { const s = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };

@@ -19,6 +19,8 @@ begin
   if not (is_service_context() or (app_role() = 'admin' and mfa_ok())) then
     raise exception 'Only an admin can reset demo data';
   end if;
+  -- history is always generated in clinic time (opening hours, "yesterday"), whatever zone the admin is viewing in
+  perform set_config('timezone', coalesce((select value from settings where key = 'timezone'), 'Africa/Kampala'), true);
   perform setseed(0.2026);
 
   -- ---------- wipe (users/profiles and the customers linked to them are kept) ----------
@@ -42,6 +44,7 @@ begin
     ('currency','UGX','Currency code','Ugandan shilling','General'),
     ('usd_rate','3500','UGX per US dollar','Used to show USD equivalents (rate used in Rosbren financial workbook)','General'),
     ('receipt_footer','Thank you! Every purchase supports care for our community.','Receipt footer',null,'General'),
+    ('timezone','Africa/Kampala','Clinic time zone','Official time for the whole system: "today", report day boundaries and every timestamp. Each person can still view their own device time from the clock in the top bar.','General'),
     ('tax_rate','0.18','VAT rate','Applied to items flagged taxable (most medicines are VAT-exempt in Uganda)','Sales'),
     ('ordering_cost','25000','Ordering cost per order (S)','Cost to place & receive one order: transport to Kampala, airtime, staff time','Inventory Policy'),
     ('holding_cost_pct','0.25','Annual holding cost % (H)','Storage, capital, expiry & loss risk as a share of unit cost per year','Inventory Policy'),

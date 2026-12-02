@@ -1149,6 +1149,9 @@ language plpgsql security definer set search_path = public as $$
 declare k text;
 begin
   perform require_manager();
+  if p ? 'timezone' and not exists (select 1 from pg_timezone_names where name = p->>'timezone') then
+    raise exception 'Unknown time zone %', p->>'timezone';
+  end if;
   for k in select jsonb_object_keys(p) loop
     update settings set value = p->>k where key = k;
   end loop;
@@ -1270,6 +1273,37 @@ begin
   if v_so.status <> 'Order Placed' then raise exception 'This order can no longer be cancelled'; end if;
   update sales_orders set status = 'Cancelled', cancelled_at = now() where id = p_so_id;
   perform _log('Online order cancelled by customer', v_so.so_number, 'sales_order', v_so.so_number);
+end $$;
+
+
+-- ---------- time zone ---------------------------------------------------
+-- Runs before every API request (PostgREST db-pre-request). Sets this request's time zone so
+-- current_date, now()::date and every ::date cast follow the clinic's time — or the viewer's
+-- chosen zone, sent by the app in the x-app-timezone header.
+create or replace function app_timezone() returns text
+language sql stable security definer set search_path = public as $$
+  select coalesce((select value from settings where key = 'timezone'), 'Africa/Kampala');
+$$;
+
+create or replace function pre_request() returns void
+language plpgsql security definer set search_path = public as $$
+declare v_tz text;
+begin
+  begin
+    v_tz := nullif(current_setting('request.headers', true)::json->>'x-app-timezone', '');
+  exception when others then v_tz := null;
+  end;
+  if v_tz is not null then
+    begin
+      perform set_config('timezone', v_tz, true);
+      return;
+    exception when others then null;   -- unknown zone name → fall back to clinic time
+    end;
+  end if;
+  begin
+    perform set_config('timezone', app_timezone(), true);
+  exception when others then perform set_config('timezone', 'Africa/Kampala', true);
+  end;
 end $$;
 
 
@@ -1867,6 +1901,8 @@ begin
   if not (is_service_context() or (app_role() = 'admin' and mfa_ok())) then
     raise exception 'Only an admin can reset demo data';
   end if;
+  -- history is always generated in clinic time (opening hours, "yesterday"), whatever zone the admin is viewing in
+  perform set_config('timezone', coalesce((select value from settings where key = 'timezone'), 'Africa/Kampala'), true);
   perform setseed(0.2026);
 
   -- ---------- wipe (users/profiles and the customers linked to them are kept) ----------
@@ -1890,6 +1926,7 @@ begin
     ('currency','UGX','Currency code','Ugandan shilling','General'),
     ('usd_rate','3500','UGX per US dollar','Used to show USD equivalents (rate used in Rosbren financial workbook)','General'),
     ('receipt_footer','Thank you! Every purchase supports care for our community.','Receipt footer',null,'General'),
+    ('timezone','Africa/Kampala','Clinic time zone','Official time for the whole system: "today", report day boundaries and every timestamp. Each person can still view their own device time from the clock in the top bar.','General'),
     ('tax_rate','0.18','VAT rate','Applied to items flagged taxable (most medicines are VAT-exempt in Uganda)','Sales'),
     ('ordering_cost','25000','Ordering cost per order (S)','Cost to place & receive one order: transport to Kampala, airtime, staff time','Inventory Policy'),
     ('holding_cost_pct','0.25','Annual holding cost % (H)','Storage, capital, expiry & loss risk as a share of unit cost per year','Inventory Policy'),
@@ -2400,6 +2437,14 @@ begin
     end if;
   end loop;
 end $lock$;
+
+-- every API request (signed in or not) runs pre_request() first to set its time zone
+grant execute on function pre_request() to anon, authenticated;
+do $tz$ begin
+  execute 'alter role authenticator set pgrst.db_pre_request = ''public.pre_request''';
+  notify pgrst, 'reload config';
+exception when others then raise notice 'pre-request hook not set (%): run this file on Supabase to enable time zones', sqlerrm;
+end $tz$;
 
 -- generate starting data (re-run any time to refresh history up to yesterday)
 select reset_demo_data();

@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import TzClock from './components/TzClock';
+import { useTzVersion } from './lib/time';
 import {
   LayoutDashboard, ShoppingCart, ClipboardList, Undo2, Users, Boxes, Barcode, Tags, Factory, Network, CalendarRange,
   Truck, Building2, Calculator, HeartPulse, Landmark, BarChart3, History, Settings, ShieldCheck, UserCircle, Info, LogOut, Menu, X, Radio, ChevronsLeft, ChevronsRight,
@@ -48,6 +50,7 @@ function LiveDot() {
 }
 
 export default function Layout() {
+  const tzVersion = useTzVersion(); // switching time zone re-opens the page so every figure is recalculated
   const auth = useAuth();
   const [open, setOpen] = useState(false);
   const [mini, setMini] = useState(() => { try { return localStorage.getItem('sidebar-mini') === '1'; } catch { return false; } });
@@ -89,7 +92,7 @@ export default function Layout() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2.5 print:hidden">
           <button className="md:hidden" onClick={() => setOpen(true)} aria-label="Menu">{open ? <X /> : <Menu />}</button>
-          <div className="flex items-center gap-3"><LiveDot />{!LOCAL && <span className="hidden items-center gap-1 text-xs text-slate-500 sm:flex"><Radio size={12} />Multi-user real-time sync</span>}</div>
+          <div className="flex items-center gap-3"><TzClock /><LiveDot />{!LOCAL && <span className="hidden items-center gap-1 text-xs text-slate-500 sm:flex"><Radio size={12} />Multi-user real-time sync</span>}</div>
           <div className="flex items-center gap-3">
             <div className="text-right leading-tight">
               <div className="text-sm font-bold text-slate-800">{auth.profile?.full_name}</div>
@@ -98,7 +101,7 @@ export default function Layout() {
             <button onClick={auth.signOut} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" title="Sign out" aria-label="Sign out"><LogOut size={18} /></button>
           </div>
         </header>
-        <main className="flex-1 overflow-y-auto"><Outlet /></main>
+        <main className="flex-1 overflow-y-auto"><Outlet key={tzVersion} /></main>
       </div>
     </div>
   );
