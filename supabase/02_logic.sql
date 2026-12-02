@@ -216,12 +216,15 @@ declare
   v_loc int := (p->>'location_id')::int; v_qty numeric; v_already numeric;
   v_net numeric; v_tax numeric; v_cost numeric; v_refund numeric := 0; v_repl numeric := 0;
   v_reason text := p->>'reason_code'; v_tax_rate numeric := setting_num('tax_rate', 0.18);
-  v_disp text;
+  v_disp text; v_quality boolean;
 begin
   perform require_staff();
   select * into v_sale from sales where id = (p->>'sale_id')::bigint;
   if v_sale.id is null then raise exception 'Original sale not found'; end if;
   if v_reason is null then raise exception 'A reason code is required'; end if;
+  -- damaged, defective, expired or reaction-related goods can never go back on the shelf
+  select is_quality into v_quality from reason_codes where code = v_reason;
+  if v_quality is null then raise exception 'Unknown return reason %', v_reason; end if;
   if jsonb_array_length(coalesce(p->'lines','[]'::jsonb)) = 0 then raise exception 'Select at least one item to return'; end if;
   if p->>'return_type' = 'Exchange' and jsonb_array_length(coalesce(p->'replacements','[]'::jsonb)) = 0 then
     raise exception 'An exchange needs at least one replacement item';
@@ -243,15 +246,17 @@ begin
     v_net := round(v_sl.line_total / v_sl.qty * v_qty, 2);
     v_tax := round(v_sl.tax_amount / v_sl.qty * v_qty, 2);
     v_cost := round(v_sl.unit_cost * v_qty, 2);
-    v_disp := coalesce(l->>'disposition', 'restock');
+    v_disp := case when v_quality then 'write_off' else coalesce(nullif(l->>'disposition',''), 'restock') end;
+    if v_disp not in ('restock','write_off') then raise exception 'Unknown disposition %', v_disp; end if;
     insert into return_lines(return_id, direction, sale_line_id, item_id, qty, unit_price, line_total, tax_amount, unit_cost, line_cost, disposition, reason_code)
     values (v_ret, 'in', v_sl.id, v_sl.item_id, v_qty, v_sl.unit_price, v_net, v_tax, v_sl.unit_cost, v_cost, v_disp, v_reason);
-    -- goods come back into inventory at their original cost
-    perform _receive_cost(v_sl.item_id, v_qty, v_sl.unit_cost);
+    -- resaleable goods come back into inventory at their original cost (written-off goods don't touch average cost)
+    if v_disp = 'restock' then perform _receive_cost(v_sl.item_id, v_qty, v_sl.unit_cost); end if;
     perform _inv_move(v_sl.item_id, v_loc, v_qty, 'return', v_sl.unit_cost, 'return', v_ret, v_no, v_reason, 'Returned from ' || v_sale.sale_number);
     -- quality failures are pulled out of sellable stock immediately
     if v_disp = 'write_off' then
-      perform _inv_move(v_sl.item_id, v_loc, -v_qty, 'write_off', v_sl.unit_cost, 'return', v_ret, v_no, v_reason, 'Quality failure – quarantined & written off');
+      perform _inv_move(v_sl.item_id, v_loc, -v_qty, 'write_off', v_sl.unit_cost, 'return', v_ret, v_no, v_reason,
+        case when v_quality then 'Damaged/defective return – quarantined & written off, not restocked' else 'Return written off (not resaleable)' end);
     end if;
     v_refund := v_refund + v_net + v_tax;
   end loop;

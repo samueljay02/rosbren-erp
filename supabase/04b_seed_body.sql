@@ -399,7 +399,7 @@ begin
             v_sl.sale_id, v_sl.customer_id, v_sl.location_id, v_rr, 'Pharmacist on duty') returning id into v_ret;
     insert into return_lines(return_id, direction, sale_line_id, item_id, qty, unit_price, line_total, tax_amount, unit_cost, line_cost, disposition, reason_code)
     values (v_ret, 'in', v_sl.id, v_sl.item_id, 1, v_sl.unit_price, round(v_sl.line_total / v_sl.qty, 2), round(v_sl.tax_amount / v_sl.qty, 2),
-            v_sl.unit_cost, v_sl.unit_cost, case when v_rr in ('RT_DEFECTIVE','RT_EXPIRED','RT_REACTION') then 'write_off' else 'restock' end, v_rr);
+            v_sl.unit_cost, v_sl.unit_cost, case when v_rr in ('RT_DEFECTIVE','RT_EXPIRED','RT_PACKAGING','RT_REACTION') then 'write_off' else 'restock' end, v_rr);
     if (select return_type from returns where id = v_ret) = 'Exchange' then
       insert into return_lines(return_id, direction, item_id, qty, unit_price, line_total, tax_amount, unit_cost, line_cost)
       select v_ret, 'out', i.id, 1, i.price, i.price, case when i.taxable then round(i.price * 0.18, 2) else 0 end, i.avg_cost, i.avg_cost
@@ -411,7 +411,7 @@ begin
     where r.id = v_ret;
     insert into inventory_transactions(created_at, item_id, location_id, qty_change, txn_type, unit_cost, ref_type, ref_id, ref_no, reason_code, note)
     select r.return_date, v_sl.item_id, v_sl.location_id, 1, 'return', v_sl.unit_cost, 'return', r.id, r.return_number, v_rr, 'Historical return' from returns r where r.id = v_ret;
-    if v_rr in ('RT_DEFECTIVE','RT_EXPIRED','RT_REACTION') then
+    if v_rr in ('RT_DEFECTIVE','RT_EXPIRED','RT_PACKAGING','RT_REACTION') then
       insert into inventory_transactions(created_at, item_id, location_id, qty_change, txn_type, unit_cost, ref_type, ref_id, ref_no, reason_code, note)
       select r.return_date, v_sl.item_id, v_sl.location_id, -1, 'write_off', v_sl.unit_cost, 'return', r.id, r.return_number, v_rr, 'Quality failure – written off'
       from returns r where r.id = v_ret;

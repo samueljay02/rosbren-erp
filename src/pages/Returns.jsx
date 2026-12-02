@@ -63,7 +63,7 @@ function ReturnForm({ sale, onDone }) {
   const submit = async () => {
     const r = await run(() => api.rpc('process_return', { p: {
       sale_id: sale.sale.id, location_id: Number(loc), return_type: type, reason_code: reason, notes,
-      lines: Object.entries(sel).filter(([, v]) => num(v.qty) > 0).map(([id, v]) => ({ sale_line_id: Number(id), qty: num(v.qty), disposition: v.disposition || (isQuality ? 'write_off' : 'restock') })),
+      lines: Object.entries(sel).filter(([, v]) => num(v.qty) > 0).map(([id, v]) => ({ sale_line_id: Number(id), qty: num(v.qty), disposition: isQuality ? 'write_off' : (v.disposition || 'restock') })),
       replacements: type === 'Exchange' ? repl.map((x) => ({ item_id: x.item.id, qty: num(x.qty) })) : [] } }),
     (r) => `${r.return_number}: ${r.net_amount < 0 ? 'refund ' + money(-r.net_amount) : r.net_amount > 0 ? 'customer pays ' + money(r.net_amount) : 'even exchange'}`);
     if (r) onDone();
@@ -80,8 +80,10 @@ function ReturnForm({ sale, onDone }) {
               <td className="px-3 py-2 text-right">{fmt((num(l.line_total) + num(l.tax_amount)) / num(l.qty))}</td>
               <td className="px-3 py-2 text-right">{fmt(left)}</td>
               <td className="px-3 py-2"><Input type="number" min="0" max={left} disabled={left <= 0} value={s.qty || ''} onChange={(e) => setSel({ ...sel, [l.id]: { ...s, qty: Math.min(left, Math.max(0, Number(e.target.value))) } })} className="w-20" /></td>
-              <td className="px-3 py-2"><Select value={s.disposition || (isQuality ? 'write_off' : 'restock')} onChange={(e) => setSel({ ...sel, [l.id]: { ...s, disposition: e.target.value } })}
-                options={[{ value: 'restock', label: 'Restock (sellable)' }, { value: 'write_off', label: 'Quarantine & write off' }]} className="w-48" /></td>
+              <td className="px-3 py-2">{isQuality
+                ? <span className="inline-flex w-48 items-center gap-1.5 rounded-lg bg-red-50 px-2.5 py-2 text-xs font-semibold text-red-800 ring-1 ring-red-200"><ShieldAlert size={14} />Write off — not restocked</span>
+                : <Select value={s.disposition || 'restock'} onChange={(e) => setSel({ ...sel, [l.id]: { ...s, disposition: e.target.value } })}
+                    options={[{ value: 'restock', label: 'Restock (sellable)' }, { value: 'write_off', label: 'Write off (not resaleable)' }]} className="w-48" />}</td>
             </tr>;
           })}</tbody>
         </table>
@@ -93,7 +95,7 @@ function ReturnForm({ sale, onDone }) {
             {['Return', 'Exchange'].map((t) => <button key={t} onClick={() => setType(t)} className={cx('flex items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-bold ring-1', type === t ? 'bg-brand-600 text-white ring-brand-600' : 'ring-slate-300')}>{t === 'Return' ? <Undo2 size={15} /> : <Repeat size={15} />}{t}</button>)}
           </div>
           <Field label="Reason code"><Select value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Select reason…" options={reasons.map((r) => ({ value: r.code, label: `${r.description}${r.is_quality ? ' (quality)' : ''}` }))} /></Field>
-          {isQuality && <div className="flex gap-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900"><ShieldAlert size={16} />Quality failure: items default to quarantine & write-off and are tracked in quality reports.</div>}
+          {isQuality && <div className="flex gap-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900"><ShieldAlert size={16} />Damaged / defective / expired: these items are quarantined and written off automatically — they do not go back into sellable stock. The loss is recorded as an inventory write-off and shows in the returns report.</div>}
           <Field label="Return to location"><Select value={loc} onChange={(e) => setLoc(e.target.value)} options={L.locations.map((l) => ({ value: l.id, label: l.name }))} /></Field>
           {type === 'Exchange' && <div><div className="mb-1 text-xs font-bold uppercase text-slate-600">Replacement items</div>
             <ScanInput autoFocus={false} onItem={(it) => setRepl((r) => [...r, { item: it, qty: 1 }])} filter={(i) => i.sellable && i.item_type !== 'service'} placeholder="Scan replacement…" />
