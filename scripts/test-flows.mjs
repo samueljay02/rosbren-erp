@@ -116,3 +116,10 @@ ok('pre_request: viewer zone header', await tzq({ 'x-app-timezone': 'America/Den
 const bad = await tzq({ 'x-app-timezone': 'Mars/Olympus' });
 ok('pre_request: bad zone falls back to clinic', { ...bad, ERROR: bad.tz === 'Africa/Kampala' ? undefined : 'no fallback' });
 ok('EXPECT DENY invalid clinic zone', await rpc(`select save_settings($1)`, [{ timezone: 'Nowhere/Land' }]));
+
+// role round-trip keeps the portal link
+await as(ADMIN);
+{ const before = (await q(`select customer_id from profiles where id=$1`, [CUST]))[0].customer_id;
+  await rpc(`select set_user_role($1,'manager')`, [CUST]); await rpc(`select set_user_role($1,'customer')`, [CUST]);
+  const after = (await q(`select customer_id from profiles where id=$1`, [CUST]))[0].customer_id;
+  ok('customer → manager → customer keeps the same customer record', { before, after, ERROR: before && before === after ? undefined : 'unlinked' }); }

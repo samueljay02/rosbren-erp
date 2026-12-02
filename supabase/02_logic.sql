@@ -660,12 +660,22 @@ language plpgsql security definer set search_path = public as $$
 begin
   if not (is_service_context() or (app_role() = 'admin' and mfa_ok())) then raise exception 'Only an admin can change roles'; end if;
   if p_user = auth.uid() and p_role <> 'admin' then raise exception 'You cannot remove your own admin role'; end if;
+  -- the customer record is kept when someone becomes staff, so switching them back to customer
+  -- restores their portal account and order history (or links / creates one if they never had one)
   update profiles set role = p_role,
-    customer_id = case when p_role = 'customer' then customer_id else null end,
     staff_request = case when p_role = 'customer' then staff_request end,
     staff_request_note = case when p_role = 'customer' then staff_request_note end,
     staff_requested_at = case when p_role = 'customer' then staff_requested_at end
   where id = p_user;
+  if p_role = 'customer' and (select customer_id from profiles where id = p_user) is null then
+    update profiles p set customer_id = (select c.id from customers c where lower(c.email) = lower(p.email) order by c.id limit 1)
+    where p.id = p_user;
+    if (select customer_id from profiles where id = p_user) is null then
+      with c as (insert into customers(name, customer_type, email)
+                 select coalesce(full_name, email), 'Individual', email from profiles where id = p_user returning id)
+      update profiles set customer_id = (select id from c) where id = p_user;
+    end if;
+  end if;
   perform _log('Role changed', (select email from profiles where id = p_user) || ' → ' || p_role, 'user', null, 'security');
 end $$;
 
