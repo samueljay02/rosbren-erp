@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
-import { Camera, ScanLine, X } from 'lucide-react';
+import { Camera, ScanLine, X, CheckCircle2, XCircle } from 'lucide-react';
 import { useLookups, useToast } from '../lib/hooks';
 import { cx } from './ui';
 
 // Phone/laptop camera barcode scanner (needs HTTPS — Vercel/GitHub Pages provide it)
-export function CameraScanner({ open, onClose, onScan }) {
+export function CameraScanner({ open, onClose, onScan, status }) {
   const ref = useRef(null);
   const [err, setErr] = useState('');
+  const onScanRef = useRef(onScan); onScanRef.current = onScan; // keep the camera running across re-renders
   useEffect(() => {
     if (!open) return;
     let scanner; let stopped = false; let last = '';
@@ -17,13 +18,12 @@ export function CameraScanner({ open, onClose, onScan }) {
         await scanner.start({ facingMode: 'environment' }, { fps: 12, qrbox: { width: 280, height: 140 } }, (text) => {
           if (stopped || text === last) return;
           last = text; setTimeout(() => { last = ''; }, 1500);
-          if (navigator.vibrate) navigator.vibrate(60);
-          onScan(text);
+          onScanRef.current(text);
         }, () => {});
       } catch (e) { setErr(e?.message || String(e)); }
     })();
     return () => { stopped = true; scanner?.isScanning && scanner.stop().then(() => scanner.clear()).catch(() => {}); };
-  }, [open, onScan]);
+  }, [open]);
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4">
@@ -31,6 +31,9 @@ export function CameraScanner({ open, onClose, onScan }) {
         <div className="mb-2 flex items-center justify-between"><b className="text-brand-800">Scan barcode with camera</b>
           <button onClick={onClose} aria-label="Close"><X /></button></div>
         <div id="cam-reader" ref={ref} className="overflow-hidden rounded-lg bg-black" />
+        {status && <div key={status.at} role="status" aria-live="polite" className={cx('mt-2 flex items-center gap-1.5 rounded-md px-2.5 py-2 text-sm font-bold',
+          status.ok ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200' : 'bg-red-50 text-red-800 ring-1 ring-red-200')}>
+          {status.ok ? <CheckCircle2 size={18} /> : <XCircle size={18} />}{status.text}</div>}
         {err && <p className="mt-2 text-sm text-red-700">Camera unavailable: {err}. Use a USB scanner or type the barcode.</p>}
         <p className="mt-2 text-xs text-slate-500">Hold the printed label 10–20 cm from the camera. Each successful scan beeps/vibrates and stays open for the next item.</p>
       </div>
@@ -54,13 +57,22 @@ export function ScanInput({ onItem, placeholder = 'Scan barcode or search item�
     const s = q.toLowerCase();
     return pool.filter((i) => i.name.toLowerCase().includes(s) || i.sku.toLowerCase().includes(s) || String(i.barcode).includes(s)).slice(0, 8);
   }, [q, pool]);
+  const [last, setLast] = useState(null); // { ok, text, at } — confirmation shown under the box
   const handleCode = (code) => {
     // A UPC-A product can be read as 12 digits or as 13 with a leading 0 — accept either
     const c = String(code).trim(), map = L.itemByBarcode || {};
     const it = map[c] || (/^0\d{12}$/.test(c) ? map[c.slice(1)] : /^\d{12}$/.test(c) ? map['0' + c] : null);
-    if (it && (!filter || filter(it))) { onItem(it); setQ(''); setOpen(false); return true; }
-    toast(`No item with barcode ${code}`, 'error'); return false;
+    if (it && (!filter || filter(it))) {
+      onItem(it); setQ(''); setOpen(false);
+      beep(true); toast(`Scanned: ${it.name}`);
+      setLast({ ok: true, text: `Scanned ${it.name} (${it.sku})`, at: Date.now() });
+      return true;
+    }
+    const msg = it ? `${it.name} can't be used here` : `No item with barcode ${code}`;
+    beep(false); toast(msg, 'error'); setQ(""); setLast({ ok: false, text: msg, at: Date.now() });
+    return false;
   };
+  useEffect(() => { if (!last) return undefined; const t = setTimeout(() => setLast(null), 4000); return () => clearTimeout(t); }, [last]);
   const pick = (it) => { onItem(it); setQ(''); setOpen(false); inputRef.current?.focus(); };
   return (
     <div className={cx('relative', className)}>
@@ -93,9 +105,29 @@ export function ScanInput({ onItem, placeholder = 'Scan barcode or search item�
             </li>))}
         </ul>
       )}
-      <CameraScanner open={cam} onClose={() => setCam(false)} onScan={(code) => handleCode(code)} />
+      {last && (
+        <div key={last.at} role="status" aria-live="polite"
+          className={cx('mt-1.5 flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-semibold animate-[pulse_0.6s_ease-out_1]',
+            last.ok ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200' : 'bg-red-50 text-red-800 ring-1 ring-red-200')}>
+          {last.ok ? <CheckCircle2 size={16} /> : <XCircle size={16} />}{last.text}
+        </div>
+      )}
+      <CameraScanner open={cam} onClose={() => setCam(false)} onScan={(code) => handleCode(code)} status={last} />
     </div>
   );
+}
+
+// Short confirmation tone: high beep = scanned, low buzz = not found (no sound file needed)
+let audioCtx = null;
+function beep(ok) {
+  try {
+    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = ok ? 'sine' : 'square'; o.frequency.value = ok ? 1250 : 220;
+    g.gain.setValueAtTime(0.12, audioCtx.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + (ok ? 0.15 : 0.3));
+    o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + (ok ? 0.15 : 0.3));
+    if (navigator.vibrate) navigator.vibrate(ok ? 60 : [80, 60, 80]);
+  } catch { /* sound not available */ }
 }
 
 // Simple item dropdown (non-scan use)
