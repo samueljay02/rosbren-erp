@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Plus, Play, CheckCircle2, XCircle } from 'lucide-react';
+import { Plus, Play, CheckCircle2, XCircle, ShoppingBag } from 'lucide-react';
+import OrderStock from '../components/OrderStock';
+import { useAuth } from '../auth/Auth';
 import { api } from '../lib/api';
 import { useData, useLookups, useAction } from '../lib/hooks';
 import { Page, Card, Btn, Field, Input, Select, Modal, Table, Tabs, StatusBadge, Badge, Spinner, Stat, DateRange, Textarea } from '../components/ui';
@@ -11,6 +13,8 @@ export default function Production() {
   const [tab, setTab] = useState('open');
   const [create, setCreate] = useState(false);
   const [open, setOpen] = useState(null);
+  const [ordering, setOrdering] = useState(false);
+  const auth = useAuth();
   const { data } = useData(async () => {
     const [wos, comps] = await Promise.all([api.select('production_orders', { order: 'created_at desc' }), api.select('production_order_components', { order: 'id' })]);
     return { wos, comps };
@@ -20,7 +24,7 @@ export default function Production() {
   const shown = tab === 'open' ? rows.filter((r) => r.status === 'Planned' || r.status === 'In Progress') : tab === 'done' ? rows.filter((r) => r.status === 'Completed') : rows;
   return (
     <Page title="Production Orders" subtitle="Kit assembly work orders — issue components per the bill of materials and receive finished kits at rolled-up cost."
-      actions={<Btn icon={Plus} onClick={() => setCreate(true)}>New production order</Btn>}
+      actions={<>{auth.isManager && <Btn variant="secondary" icon={ShoppingBag} onClick={() => setOrdering(true)}>Order stock</Btn>}<Btn icon={Plus} onClick={() => setCreate(true)}>New production order</Btn></>}
       concept={<><p><b>Planned</b> → <b>Start</b>: components are issued from the location’s stock per the BOM (quantity × qty-per) at their current weighted-average cost; the material cost is captured on the order. → <b>Complete</b>: record good, scrapped and reworked units with a quality reason code; good kits are received into stock.</p>
         <p><b>Rolled-up cost</b> = total component cost ÷ good units, so scrap is absorbed into the cost of good kits (and reported separately as cost of poor quality).</p></>}>
       <Tabs value={tab} onChange={setTab} tabs={[{ value: 'open', label: 'Open', count: rows.filter((r) => ['Planned', 'In Progress'].includes(r.status)).length }, { value: 'done', label: 'Completed' }, { value: 'all', label: 'All' }, { value: 'report', label: 'Production & quality report' }]} />
@@ -39,6 +43,7 @@ export default function Production() {
           ]} />
         </Card>
       ) : <Report />}
+      {ordering && <OrderStock onClose={() => setOrdering(false)} />}
       {create && <CreateWO onClose={() => setCreate(false)} />}
       {open && <WODetail wo={open} comps={data.comps.filter((c) => c.wo_id === open.id)} onClose={() => setOpen(null)} />}
     </Page>
@@ -100,13 +105,17 @@ function BomTable({ rows, issued }) {
 
 function WODetail({ wo, comps, onClose }) {
   const L = useLookups();
+  const auth = useAuth();
   const [run, busy] = useAction();
+  const [ordering, setOrdering] = useState(false);
   const check = useBomCheck(wo.status === 'Planned' ? wo.item_id : null, wo.location_id, wo.qty_planned);
+  const missing = Object.fromEntries(check.filter((r) => !r.ok).map((r) => [r.component_item_id, Math.ceil(r.need - r.have)]));
   const [c, setC] = useState({ qty_good: num(wo.qty_started || wo.qty_planned), qty_scrapped: 0, qty_reworked: 0, scrap_reason_code: '', notes: '' });
   const scrapCodes = L.reasons.filter((r) => r.category === 'scrap');
   const act = async (fn, msg) => (await run(fn, msg)) && onClose();
   return (
     <Modal open onClose={onClose} title={`${wo.wo_number} · ${wo.item}`} wide footer={<>
+      {wo.status === 'Planned' && auth.isManager && Object.keys(missing).length > 0 && <Btn variant="secondary" icon={ShoppingBag} onClick={() => setOrdering(true)}>Order missing components</Btn>}
       {wo.status === 'Planned' && <Btn variant="secondary" icon={XCircle} busy={busy} onClick={() => act(() => api.rpc('wo_cancel', { p_wo_id: wo.id }), 'Cancelled')}>Cancel</Btn>}
       {wo.status === 'Planned' && <Btn icon={Play} busy={busy} onClick={() => act(() => api.rpc('wo_start', { p_wo_id: wo.id }), 'Started — components issued')}>Start &amp; issue components</Btn>}
       {wo.status === 'In Progress' && <Btn icon={CheckCircle2} busy={busy} onClick={() => act(() => api.rpc('wo_complete', { p_wo_id: wo.id, p: { ...c, qty_good: num(c.qty_good), qty_scrapped: num(c.qty_scrapped), qty_reworked: num(c.qty_reworked) } }), (r) => `Completed — unit cost UGX ${fmt(r.unit_cost)}`)}>Complete order</Btn>}
@@ -133,6 +142,7 @@ function WODetail({ wo, comps, onClose }) {
         </div>
       )}
       {wo.status === 'Planned' ? <BomTable rows={check} /> : comps.length > 0 && <BomTable issued rows={comps.map((x) => ({ ...x, name: L.itemById[x.item_id]?.name }))} />}
+      {ordering && <OrderStock title={`Order components for ${wo.wo_number}`} preset={missing} onClose={() => setOrdering(false)} />}
     </Modal>
   );
 }
