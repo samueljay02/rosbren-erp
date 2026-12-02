@@ -65,7 +65,7 @@ function CreatePO({ onClose }) {
   const sup = L.supById[f.supplier_id];
   const add = (it) => setLines((ls) => (ls.some((l) => l.item.id === it.id) ? ls : [...ls, { item: it, qty: 10, unit_cost: Math.round(num(it.avg_cost)) }]));
   const save = (send) => run(() => api.rpc('po_create', { p: { ...f, supplier_id: Number(f.supplier_id), location_id: Number(f.location_id), send, source: 'Manual', lines: lines.map((l) => ({ item_id: l.item.id, qty: num(l.qty), unit_cost: num(l.unit_cost) })) } }),
-    (r) => `${r.po_number} ${send ? 'sent' : 'saved as draft'}`).then((r) => r && onClose());
+    (r) => `${r.po_number} ${send ? 'sent to supplier' : 'saved as draft'} — it stays Open until the goods arrive and you receive them`).then((r) => r && onClose());
   return (
     <Modal open onClose={onClose} title="New purchase order" wide footer={<><Btn variant="secondary" onClick={onClose}>Cancel</Btn>
       <Btn variant="secondary" busy={busy} disabled={!f.supplier_id || !lines.length} onClick={() => save(false)}>Save draft</Btn>
@@ -111,7 +111,7 @@ function PODetail({ po, onClose }) {
       {sup?.email && <a className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100" href={`mailto:${sup.email}?subject=${encodeURIComponent('Purchase order ' + po.po_number)}&body=${emailBody}`}><Mail size={16} />Email supplier</a>}
       {['Draft', 'Order Sent'].includes(po.status) && <Btn variant="secondary" icon={XCircle} busy={busy} onClick={() => act(() => api.rpc('po_set_status', { p_po_id: po.id, p_status: 'Cancelled' }), 'PO cancelled')}>Cancel PO</Btn>}
       {po.status === 'Draft' && <Btn icon={Send} busy={busy} onClick={() => act(() => api.rpc('po_send', { p_po_id: po.id }), 'PO sent to supplier')}>Send order</Btn>}
-      {['Order Sent', 'Partially Received'].includes(po.status) && !rcv && <Btn icon={PackageOpen} onClick={() => setRcv({})}>Receive items</Btn>}
+      {['Order Sent', 'Partially Received'].includes(po.status) && !rcv && <Btn variant="secondary" icon={PackageOpen} onClick={() => setRcv({})}>Goods arrived — receive</Btn>}
       {['Received', 'Partially Received'].includes(po.status) && <Btn variant={po.status === 'Received' ? 'primary' : 'secondary'} icon={Lock} busy={busy} onClick={() => act(() => api.rpc('po_set_status', { p_po_id: po.id, p_status: 'Closed' }), 'PO closed')}>Close PO</Btn>}
     </>}>
       <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-6">
@@ -121,7 +121,8 @@ function PODetail({ po, onClose }) {
       </div>
       {rcv && (
         <div className="mt-4 rounded-lg border-2 border-brand-300 bg-brand-50/50 p-3">
-          <div className="mb-2 font-black text-brand-800">Receive against {po.po_number} — scan each item or type quantities</div>
+          <div className="mb-1 font-black text-brand-800">Receive against {po.po_number} — scan each item or type quantities</div>
+          <p className="mb-2 text-sm text-slate-700">Only post a receipt when the delivery has <b>physically arrived</b>. It adds the stock to inventory and creates the supplier bill. Until then the PO stays <b>Open</b>.</p>
           <div className="grid gap-3 sm:grid-cols-3">
             <ScanInput onItem={scanReceive} filter={(i) => po.lines.some((l) => l.item_id === i.id)} placeholder="Scan item to count +1…" />
             <Select value={rf.location_id} onChange={(e) => setRf({ ...rf, location_id: Number(e.target.value) })} options={L.locations.map((l) => ({ value: l.id, label: 'Receive into ' + l.name }))} />
@@ -141,8 +142,11 @@ function PODetail({ po, onClose }) {
           </tr>); })}</tbody>
       </table>
       {rcv && <div className="mt-3 flex justify-end gap-2"><Btn variant="secondary" onClick={() => setRcv(null)}>Cancel</Btn>
-        <Btn icon={PackageOpen} busy={busy} disabled={!Object.values(rcv).some((v) => num(v) > 0)} onClick={() => act(() => api.rpc('po_receive', { p: { po_id: po.id, ...rf, lines: Object.entries(rcv).map(([k, v]) => ({ po_line_id: Number(k), qty: num(v) })) } }),
-          (r) => `Received ${money(r.amount)} · ${r.days_late > 0 ? r.days_late + ' days late' : 'on time'} · ${r.status}`)}>Post receipt</Btn></div>}
+        <Btn icon={PackageOpen} busy={busy} disabled={!Object.values(rcv).some((v) => num(v) > 0)} onClick={() => {
+          const units = Object.values(rcv).reduce((a, v) => a + num(v), 0);
+          if (!window.confirm(`Post a receipt for ${fmt(units)} unit(s) on ${po.po_number}?\n\nThis adds the stock to inventory and creates the supplier bill. Only do this when the goods have actually arrived.`)) return;
+          act(() => api.rpc('po_receive', { p: { po_id: po.id, ...rf, lines: Object.entries(rcv).map(([k, v]) => ({ po_line_id: Number(k), qty: num(v) })) } }),
+          (r) => `Received ${money(r.amount)} · ${r.days_late > 0 ? r.days_late + ' days late' : 'on time'} · ${r.status}`); }}>Post receipt</Btn></div>}
       {po.receipts.length > 0 && <div className="mt-5">
         <div className="mb-1 text-xs font-bold uppercase text-slate-500">Receipts & supplier bills</div>
         <table className="min-w-full text-sm"><thead className="text-left text-xs uppercase text-slate-500"><tr><th className="py-1">Date</th><th>Timeliness</th><th className="text-right">Amount</th><th>Due</th><th className="text-right">Paid</th><th /></tr></thead>
