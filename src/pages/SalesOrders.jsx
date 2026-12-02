@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Plus, PackageCheck, Lock, XCircle, Printer, Trash2, Globe } from 'lucide-react';
 import { api } from '../lib/api';
-import { useData, useLookups, useAction } from '../lib/hooks';
+import { autoReorder } from '../lib/autoReorder';
+import { useData, useLookups, useAction, useToast } from '../lib/hooks';
 import { Page, Card, Btn, Field, Input, Select, Modal, Table, Tabs, StatusBadge, Badge, Spinner, Textarea } from '../components/ui';
 import { ScanInput } from '../components/Scanner';
 import Receipt, { printReceipt } from '../components/Receipt';
@@ -67,6 +68,7 @@ export default function SalesOrders() {
 function SODetail({ so, onClose }) {
   const L = useLookups();
   const [run, busy] = useAction();
+  const toast = useToast();
   const [invoice, setInvoice] = useState(null);
   const { data: inv } = useData(() => api.select('inventory', { eq: { location_id: so.location_id } }), [so.location_id]);
   const oh = Object.fromEntries((inv || []).map((i) => [i.item_id, num(i.qty_on_hand)]));
@@ -76,7 +78,13 @@ function SODetail({ so, onClose }) {
       footer={<>
         {so.sale_id && <Btn variant="secondary" icon={Printer} onClick={async () => setInvoice(await api.rpc('get_sale', { p_sale_id: so.sale_id }))}>View invoice</Btn>}
         {so.status === 'Order Placed' && <Btn variant="secondary" icon={XCircle} busy={busy} onClick={async () => (await act(() => api.rpc('so_set_status', { p_so_id: so.id, p_status: 'Cancelled' }), 'Order cancelled')) && onClose()}>Cancel order</Btn>}
-        {so.status === 'Order Placed' && <Btn icon={PackageCheck} busy={busy} onClick={async () => { const r = await act(() => api.rpc('so_fulfill', { p_so_id: so.id, p_payment_method: so.channel === 'Portal' ? 'Cash' : 'Invoice' }), (r) => `Fulfilled — invoice ${r.sale.sale_number}`); if (r) setInvoice(r); }}>Fulfill order</Btn>}
+        {so.status === 'Order Placed' && <Btn icon={PackageCheck} busy={busy} onClick={async () => {
+          const r = await act(async () => {
+            try { return await api.rpc('so_fulfill', { p_so_id: so.id, p_payment_method: so.channel === 'Portal' ? 'Cash' : 'Invoice' }); }
+            catch (e) { await autoReorder(e, { location_id: so.location_id, lines: (so.lines || []).map((l) => ({ item_id: l.item_id, qty: num(l.qty) })), source: `Auto reorder (${so.so_number})` }, toast); throw e; }
+          }, (r) => `Fulfilled — invoice ${r.sale.sale_number}`);
+          if (r) setInvoice(r);
+        }}>Fulfill order</Btn>}
         {so.status === 'Fulfilled' && <Btn icon={Lock} busy={busy} onClick={async () => (await act(() => api.rpc('so_set_status', { p_so_id: so.id, p_status: 'Closed' }), 'Order closed')) && onClose()}>Close order</Btn>}
       </>}>
       <div className="mb-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">

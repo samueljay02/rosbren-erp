@@ -58,15 +58,15 @@ export function ToastProvider({ children }) {
   const push = useCallback((msg, kind = 'success') => {
     const id = Math.random();
     setToasts((t) => [...t, { id, msg, kind }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'success' ? 4000 : 8000);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'success' ? 4000 : kind === 'order' ? 12000 : 8000);
   }, []);
   return (
     <ToastCtx.Provider value={push}>
       {children}
       <div className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2 print:hidden" role="status" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className={`max-w-sm rounded-lg px-4 py-3 text-sm shadow-lg ring-1 ${t.kind === 'error' ? 'bg-red-50 text-red-800 ring-red-200' : t.kind === 'warn' ? 'bg-amber-50 text-amber-900 ring-amber-300' : 'bg-brand-700 text-white ring-brand-800'}`}>
-            <span className="font-bold mr-1">{t.kind === 'error' ? 'Error:' : t.kind === 'warn' ? '⚠ Reorder needed:' : '✓'}</span>{t.msg}
+          <div key={t.id} className={`max-w-sm rounded-lg px-4 py-3 text-sm shadow-lg ring-1 ${t.kind === 'error' ? 'bg-red-50 text-red-800 ring-red-200' : t.kind === 'warn' || t.kind === 'order' ? 'bg-amber-50 text-amber-900 ring-amber-300' : 'bg-brand-700 text-white ring-brand-800'}`}>
+            <span className="font-bold mr-1">{t.kind === 'error' ? 'Error:' : t.kind === 'warn' ? '⚠ Reorder needed:' : t.kind === 'order' ? '📦' : '✓'}</span>{t.msg}
           </div>
         ))}
       </div>

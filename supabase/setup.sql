@@ -1503,6 +1503,67 @@ end $$;
 drop trigger if exists close_signals_wo on production_orders;
 create trigger close_signals_wo after insert on production_orders for each row execute function _close_signals_wo();
 
+-- ---------- automatic reorder when a sale / fulfilment is short -------------
+-- Called by the app when checkout or fulfilment fails with "not enough stock".
+-- p: {location_id, source, lines:[{item_id, qty}]}
+-- For each purchased item (kits are exploded into the components needed to build them):
+--   • enough elsewhere in the clinic → tell staff to transfer it (no purchase)
+--   • already enough on open purchase orders → say so (no duplicate order)
+--   • otherwise → buy the shortfall + the reorder point, on a PO sent to the usual supplier (delivered to the Store)
+create or replace function auto_reorder_shortage(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare v_loc int := (p->>'location_id')::int; l jsonb; v_item record; b record; r record;
+        v_need jsonb := '{}'::jsonb; v_kit_oh numeric; v_kit_short numeric;
+        v_oh_loc numeric; v_out jsonb := '[]'::jsonb; v_buy jsonb := '[]'::jsonb; v_to_buy numeric; v_qty numeric;
+        v_pos jsonb := '[]'::jsonb; v_po jsonb; v_res jsonb := '[]'::jsonb; v_action text;
+begin
+  perform require_staff();
+  -- what we need of each purchased item at this location
+  for l in select * from jsonb_array_elements(coalesce(p->'lines','[]'::jsonb)) loop
+    select * into v_item from items where id = (l->>'item_id')::int;
+    if v_item.id is null or v_item.item_type = 'service' then continue; end if;
+    if v_item.item_type = 'kit' then
+      select coalesce(qty_on_hand,0) into v_kit_oh from inventory where item_id = v_item.id and location_id = v_loc;
+      v_kit_short := greatest((l->>'qty')::numeric - coalesce(v_kit_oh,0), 0);
+      for b in select component_item_id, qty_per from bom_lines where parent_item_id = v_item.id loop
+        v_need := jsonb_set(v_need, array[b.component_item_id::text], to_jsonb(coalesce((v_need->>b.component_item_id::text)::numeric,0) + b.qty_per * v_kit_short));
+      end loop;
+    else
+      v_need := jsonb_set(v_need, array[v_item.id::text], to_jsonb(coalesce((v_need->>v_item.id::text)::numeric,0) + (l->>'qty')::numeric));
+    end if;
+  end loop;
+
+  for r in select i.id, i.name, i.sku, i.reorder_point, i.preferred_supplier_id, (n.value)::numeric need, ps.on_hand, ps.on_order
+           from jsonb_each_text(v_need) n join items i on i.id = n.key::int join _positions() ps on ps.item_id = i.id loop
+    select coalesce(qty_on_hand,0) into v_oh_loc from inventory where item_id = r.id and location_id = v_loc;
+    v_oh_loc := coalesce(v_oh_loc, 0);
+    if r.need <= v_oh_loc then continue; end if;            -- this one isn't the problem
+    v_to_buy := r.need - r.on_hand - r.on_order;
+    if v_to_buy > 0 and r.preferred_supplier_id is not null then
+      v_qty := ceil(v_to_buy + coalesce(r.reorder_point, 0));  -- cover the order and get back above the reorder point
+      v_buy := v_buy || jsonb_build_array(jsonb_build_object('item_id', r.id, 'qty', v_qty));
+      v_action := 'ordered';
+    elsif v_to_buy > 0 then v_qty := 0; v_action := 'no_supplier';
+    elsif r.on_hand - v_oh_loc >= r.need - v_oh_loc then v_qty := 0; v_action := 'transfer';
+    else v_qty := 0; v_action := 'on_order';
+    end if;
+    v_out := v_out || jsonb_build_array(jsonb_build_object('item_id', r.id, 'item', r.name, 'sku', r.sku, 'needed', r.need,
+      'here', v_oh_loc, 'elsewhere', r.on_hand - v_oh_loc, 'on_order', r.on_order, 'order_qty', v_qty, 'action', v_action));
+  end loop;
+
+  if jsonb_array_length(v_buy) > 0 then
+    v_pos := create_pos_from_suggestions(jsonb_build_object('source', coalesce(p->>'source', 'Auto reorder'), 'send', true, 'lines', v_buy));
+    for v_po in select * from jsonb_array_elements(v_pos) loop
+      v_res := v_res || jsonb_build_array((select jsonb_build_object('id', po.id, 'po_number', po.po_number, 'supplier', s.name,
+                 'expected_date', po.expected_date, 'total', (select sum(qty_ordered * unit_cost) from purchase_order_lines where po_id = po.id))
+               from purchase_orders po join suppliers s on s.id = po.supplier_id where po.id = (v_po->>'id')::int));
+    end loop;
+    perform _log('Automatic reorder', 'Not enough stock for ' || coalesce(p->>'source', 'a sale') || ' → ' ||
+      (select string_agg(x->>'po_number', ', ') from jsonb_array_elements(v_res) x) || ' sent', 'purchase_order', null);
+  end if;
+  return jsonb_build_object('location', (select name from locations where id = v_loc), 'shortages', v_out, 'purchase_orders', v_res);
+end $$;
+
 
 -- =====================================================================
 -- ROSBREN ERP  —  03 REPORTING, PLANNING & ANALYTICS

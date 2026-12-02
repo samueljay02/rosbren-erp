@@ -147,3 +147,18 @@ await as(ADMIN);
   const pnl = (await rpc(`select get_pnl(current_date - 200, current_date) r`)).r;
   ok('P&L still includes old sales', { product_sales: pnl.product_sales, ERROR: pnl.product_sales > 0 ? undefined : 'lost' });
   await rpc(`select save_settings($1)`, [{ receipt_retention_months: '60' }]); }
+
+// automatic reorder when a sale is short
+await as(STAFF);
+{ const t = await rpc(`select auto_reorder_shortage($1) r`, [{ location_id: loc.MAIN, source: 'test', lines: [{ item_id: ids['PH-043'], qty: 100000 }] }]);
+  const s = t.r?.shortages?.[0];
+  ok('huge sale short → PO created & sent', { action: s?.action, order_qty: s?.order_qty, pos: t.r?.purchase_orders, ERROR: s?.action === 'ordered' && t.r?.purchase_orders?.[0]?.expected_date ? undefined : 'no PO' });
+  const st = (await q(`select status, source from purchase_orders where id=$1`, [t.r.purchase_orders[0].id]))[0];
+  ok('auto PO is sent (not draft)', { ...st, ERROR: st.status === 'Order Sent' ? undefined : st.status });
+  const again = await rpc(`select auto_reorder_shortage($1) r`, [{ location_id: loc.MAIN, source: 'test', lines: [{ item_id: ids['PH-043'], qty: 100000 }] }]);
+  ok('second time → already on order, no duplicate', { action: again.r?.shortages?.[0]?.action, pos: again.r?.purchase_orders?.length, ERROR: again.r?.shortages?.[0]?.action === 'on_order' && !again.r?.purchase_orders?.length ? undefined : 'dup' });
+  const mainQ = Number(await oh('PH-001', 'MAIN')), storeQ = Number(await oh('PH-001', 'STORE'));
+  const tr = await rpc(`select auto_reorder_shortage($1) r`, [{ location_id: loc.MAIN, source: 'test', lines: [{ item_id: ids['PH-001'], qty: mainQ + 1 }] }]);
+  ok('short at counter but Store has it → transfer, no PO', { main: mainQ, store: storeQ, action: tr.r?.shortages?.[0]?.action, ERROR: storeQ > 1 && tr.r?.shortages?.[0]?.action !== 'transfer' ? 'wrong' : undefined });
+  const kit = await rpc(`select auto_reorder_shortage($1) r`, [{ location_id: loc.MAIN, source: 'test', lines: [{ item_id: ids['KIT-MAL'], qty: 5000 }] }]);
+  ok('kit short → orders its components', { components: kit.r?.shortages?.map((x) => `${x.sku}:${x.action}`), pos: kit.r?.purchase_orders?.length }); }

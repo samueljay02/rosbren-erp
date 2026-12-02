@@ -1,7 +1,8 @@
 import { useMemo, useState, useEffect } from 'react';
 import { Trash2, Minus, Plus, CheckCircle2, Printer, Stethoscope, FlaskConical, ShoppingCart } from 'lucide-react';
 import { api } from '../lib/api';
-import { useData, useLookups, useAction } from '../lib/hooks';
+import { autoReorder } from '../lib/autoReorder';
+import { useData, useLookups, useAction, useToast } from '../lib/hooks';
 import { Page, Card, Btn, Field, Input, Select, Modal, Badge, cx } from '../components/ui';
 import { ScanInput } from '../components/Scanner';
 import Receipt, { printReceipt } from '../components/Receipt';
@@ -17,6 +18,7 @@ export default function POS() {
   const [tender, setTender] = useState('');
   const [receipt, setReceipt] = useState(null);
   const [run, busy] = useAction();
+  const toast = useToast();
   useEffect(() => { if (!loc && L.locations?.length) setLoc(L.locations.find((l) => l.code === 'MAIN')?.id || L.locations[0].id); }, [L.locations, loc]);
   useEffect(() => { if (loc) localStorage.setItem('pos-loc', loc); }, [loc]);
   const { data: stock } = useData(() => (loc ? api.select('inventory', { eq: { location_id: loc } }) : Promise.resolve([])), [loc]);
@@ -44,10 +46,18 @@ export default function POS() {
   }, [cart, odisc, taxRate]);
 
   const checkout = async () => {
-    const r = await run(() => api.rpc('pos_checkout', { p: {
-      location_id: loc, customer_id: cust ? Number(cust) : (L.customers.find((c) => c.customer_type === 'Walk-in')?.id ?? null), payment_method: pay,
-      order_discount_pct: num(odisc), amount_tendered: tender ? num(tender) : null,
-      lines: cart.map((l) => ({ item_id: l.item.id, qty: num(l.qty), discount_pct: num(l.disc) })) } }), (r) => `Sale ${r.sale.sale_number} completed`);
+    const lines = cart.map((l) => ({ item_id: l.item.id, qty: num(l.qty), discount_pct: num(l.disc) }));
+    const r = await run(async () => {
+      try {
+        return await api.rpc('pos_checkout', { p: {
+          location_id: loc, customer_id: cust ? Number(cust) : (L.customers.find((c) => c.customer_type === 'Walk-in')?.id ?? null), payment_method: pay,
+          order_discount_pct: num(odisc), amount_tendered: tender ? num(tender) : null, lines } });
+      } catch (e) {
+        // not enough stock → order more automatically (or say where it is) and tell the cashier
+        await autoReorder(e, { location_id: loc, lines, source: 'Auto reorder (POS)' }, toast);
+        throw e;
+      }
+    }, (r) => `Sale ${r.sale.sale_number} completed`);
     if (r) { setReceipt(r); setCart([]); setTender(''); selectCustomer(''); }
   };
 
