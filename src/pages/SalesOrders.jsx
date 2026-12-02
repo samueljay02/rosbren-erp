@@ -114,7 +114,7 @@ function CreateSO({ onClose }) {
   const save = async () => {
     const r = await run(() => api.rpc('so_create', { p: { ...f, customer_id: Number(f.customer_id), location_id: Number(f.location_id), lines: lines.map((l) => ({ item_id: l.item.id, qty: num(l.qty) })) } }), (r) => `Sales order ${r.so_number} placed`);
     if (r) {
-      for (const sg of r.reorder_signals || []) toast(`${sg.item} is short by ${fmt(sg.short)}${num(sg.suggested) > 0 ? ` — order ${fmt(sg.suggested)}` : ' (already covered by open orders)'}`, 'warn');
+      // reorder signals pop up for every staff member via the live watcher in Layout
       onClose();
       const e = await api.fn('order-confirmation', { so_id: r.id });
       if (e?.status === 'sent') toast(emailNote(e));
