@@ -38,7 +38,9 @@ export function LookupsProvider({ children }) {
     ]);
     const by = (arr) => Object.fromEntries(arr.map((x) => [x.id, x]));
     return {
-      items, locations, customers, suppliers, reasons, settings,
+      // `locations` = places stock can be sold/used from; `allLocations` also includes Damaged / Quarantine
+      items, locations: locations.filter((l) => l.sellable !== false), allLocations: locations, quarantine: locations.filter((l) => l.sellable === false),
+      customers, suppliers, reasons, settings,
       itemById: by(items), locById: by(locations), custById: by(customers), supById: by(suppliers),
       itemByBarcode: Object.fromEntries(items.map((i) => [String(i.barcode), i])),
       setting: Object.fromEntries(settings.map((s) => [s.key, s.value])),

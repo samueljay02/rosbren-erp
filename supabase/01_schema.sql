@@ -44,8 +44,10 @@ create table if not exists locations (
   code text unique not null,
   name text not null,
   location_type text,
-  description text
+  description text,
+  sellable boolean not null default true   -- false = Damaged / Quarantine: stock is visible but can't be sold, used or allocated
 );
+alter table locations add column if not exists sellable boolean not null default true;
 
 create table if not exists suppliers (
   id serial primary key,

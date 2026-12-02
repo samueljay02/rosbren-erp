@@ -30,7 +30,7 @@ create or replace function _positions()
 returns table(item_id int, on_hand numeric, allocated numeric, on_order numeric, in_production numeric)
 language sql stable security definer set search_path = public as $$
   select i.id,
-    coalesce((select sum(qty_on_hand) from inventory where item_id = i.id), 0),
+    coalesce((select sum(qty_on_hand) from inventory v join locations l on l.id = v.location_id where v.item_id = i.id and l.sellable), 0),  -- quarantine excluded
     coalesce((select sum(sol.qty) from sales_order_lines sol join sales_orders so on so.id = sol.so_id
               where so.status = 'Order Placed' and sol.item_id = i.id), 0),
     coalesce((select sum(pol.qty_ordered - pol.qty_received) from purchase_order_lines pol join purchase_orders po on po.id = pol.po_id
@@ -392,8 +392,11 @@ begin
        'value', coalesce((select sum(line_total) from rin),0),
        'refunded', coalesce((select sum(refund_total - replacement_total) from r where net_amount < 0),0),
        'restocked', coalesce((select sum(qty) from rin where disposition = 'restock'),0),
-       'written_off', coalesce((select sum(qty) from rin where disposition is distinct from 'restock'),0),
-       'write_off_cost', coalesce((select sum(line_cost) from rin where disposition is distinct from 'restock'),0),
+       'quarantined', coalesce((select sum(qty) from rin where disposition = 'quarantine'),0),
+       'quarantined_cost', coalesce((select sum(line_cost) from rin where disposition = 'quarantine'),0),
+       'written_off', coalesce((select sum(qty) from rin where disposition = 'write_off'),0),
+       'write_off_cost', coalesce((select sum(line_cost) from rin where disposition = 'write_off'),0),
+       'in_quarantine_now', coalesce((select sum(v.qty_on_hand) from inventory v join locations l on l.id = v.location_id where not l.sellable),0),
        'quality', coalesce((select sum(qty) from rin join reason_codes c on c.code = rin.rc where c.is_quality),0),
        'return_rate_pct', (select round(100 * coalesce((select sum(line_total) from rin),0) / nullif(v,0), 2) from rev),
        'sales_value', (select v from rev)),
@@ -497,7 +500,7 @@ begin
     ) r(sku, qty, basis) join items i on i.sku = r.sku),
   stock as (
     select q.*, coalesce((select qty_on_hand from inventory where item_id = q.id and location_id = v_mobile), 0) at_mobile,
-      coalesce((select sum(qty_on_hand) from inventory where item_id = q.id and location_id <> v_mobile), 0) elsewhere,
+      coalesce((select sum(qty_on_hand) from inventory v join locations l on l.id = v.location_id where v.item_id = q.id and v.location_id <> v_mobile and l.sellable), 0) elsewhere,
       coalesce((select qty_on_hand from inventory where item_id = q.id and location_id = v_store), 0) at_store
     from req q),
   plan as (
@@ -531,7 +534,8 @@ begin
   select id into v_store from locations where code = 'STORE';
   for k in select * from jsonb_array_elements(v_plan->'kits') loop
     v_need := (k->>'transfer_qty')::numeric;
-    for src in select location_id, qty_on_hand from inventory where item_id = (k->>'id')::int and location_id <> v_mobile and qty_on_hand > 0
+    for src in select location_id, qty_on_hand from inventory v where item_id = (k->>'id')::int and location_id <> v_mobile and qty_on_hand > 0
+               and exists (select 1 from locations l where l.id = v.location_id and l.sellable)
                order by (location_id = v_store) desc, qty_on_hand desc loop
       exit when v_need <= 0;
       v_move := least(v_need, src.qty_on_hand);

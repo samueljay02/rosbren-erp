@@ -82,13 +82,13 @@ function LowStock() {
 function ByLocation() {
   const L = useLookups();
   const { data } = useData(() => api.rpc('get_inventory_status'));
-  const rows = useMemo(() => (data || []).map((r) => ({ ...r, ...Object.fromEntries(L.locations.map((l) => ['l' + l.id, num(r.by_location?.[l.id])])), ...Object.fromEntries(L.locations.map((l) => ['v' + l.id, num(r.by_location?.[l.id]) * num(r.avg_cost)])) })), [data, L.locations]);
+  const rows = useMemo(() => (data || []).map((r) => ({ ...r, ...Object.fromEntries(L.allLocations.map((l) => ['l' + l.id, num(r.by_location?.[l.id])])), ...Object.fromEntries(L.allLocations.map((l) => ['v' + l.id, num(r.by_location?.[l.id]) * num(r.avg_cost)])) })), [data, L.allLocations]);
   if (!data) return <Spinner />;
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">{L.locations.map((l) => <Stat key={l.id} label={l.name} value={money(rows.reduce((a, r) => a + r['v' + l.id], 0))} sub={`${fmt(rows.reduce((a, r) => a + r['l' + l.id], 0))} units · ${rows.filter((r) => r['l' + l.id] > 0).length} items stocked`} />)}</div>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{L.allLocations.map((l) => <Stat key={l.id} label={l.name} value={money(rows.reduce((a, r) => a + r['v' + l.id], 0))} sub={`${fmt(rows.reduce((a, r) => a + r['l' + l.id], 0))} units · ${rows.filter((r) => r['l' + l.id] > 0).length} items stocked`} />)}</div>
       <Card pad={false}><Table rows={rows} csv="inventory-by-location.csv" dense columns={[{ key: 'name', label: 'Item', render: (r) => <b>{r.name}</b> }, { key: 'category', label: 'Category' },
-        ...L.locations.flatMap((l) => [{ key: 'l' + l.id, label: l.code + ' qty', align: 'right', render: (r) => fmt(r['l' + l.id]) }, { key: 'v' + l.id, label: l.code + ' value', align: 'right', render: (r) => fmt(r['v' + l.id]) }]),
+        ...L.allLocations.flatMap((l) => [{ key: 'l' + l.id, label: l.code + ' qty', align: 'right', render: (r) => fmt(r['l' + l.id]) }, { key: 'v' + l.id, label: l.code + ' value', align: 'right', render: (r) => fmt(r['v' + l.id]) }]),
         { key: 'value', label: 'Total value', align: 'right', render: (r) => money(r.value) }]} /></Card>
     </div>
   );

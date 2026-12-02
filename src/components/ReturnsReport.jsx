@@ -18,11 +18,11 @@ export function ReturnsReport({ range }) {
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
         <Stat label="Returns & exchanges" value={fmt(t.returns)} sub={`${fmt(t.refunds)} refunds · ${fmt(t.exchanges)} exchanges`} tone="brand" />
-        <Stat label="Units returned" value={fmt(t.units)} sub={`${fmt(t.restocked)} restocked · ${fmt(t.written_off)} written off`} />
+        <Stat label="Units returned" value={fmt(t.units)} sub={`${fmt(t.restocked)} restocked · ${fmt(t.quarantined)} to quarantine`} />
         <Stat label="Value returned" value={money(t.value)} sub={`of ${money(t.sales_value)} sold`} />
         <Stat label="Return rate" value={pct(t.return_rate_pct, 2)} sub="returned value ÷ sales" tone={num(t.return_rate_pct) > 2 ? 'warn' : 'good'} />
         <Stat label="Cash refunded" value={money(t.refunded)} />
-        <Stat label="Quality-related units" value={fmt(t.quality)} sub={`write-off cost ${money(t.write_off_cost)}`} tone={num(t.quality) ? 'warn' : 'default'} />
+        <Stat label="Quality-related units" value={fmt(t.quality)} sub={`${fmt(t.in_quarantine_now)} units in quarantine now`} tone={num(t.quality) ? 'warn' : 'default'} />
       </div>
       <Card title="Returns by day">
         <Bars data={r.daily.map((x) => ({ ...x, value: num(x.value) }))} x="date" xFmt={(v) => d(v).slice(0, 6)} series={[{ key: 'value', label: 'Value returned', color: SERIES[1] }]} />
@@ -31,7 +31,7 @@ export function ReturnsReport({ range }) {
         <Card title="Why customers return (units)">
           {r.by_reason.length ? <RankBars data={reasonRows(r)} value="units" money={false} color={SERIES[1]} highlight={(x) => (x.quality ? SERIES[1] : '#9a9893')} />
             : <p className="text-sm text-slate-500">No returns in this period.</p>}
-          <p className="mt-2 text-xs text-slate-500">Orange = quality reason (defective, expired, packaging, reaction) — a signal to check the supplier or storage. Grey = customer reason.</p>
+          <p className="mt-2 text-xs text-slate-500">Orange = quality reason (defective, expired, packaging, reaction): those units went to Damaged / Quarantine — a signal to check the supplier or storage. Grey = customer reason.</p>
         </Card>
         <Card title="Most-returned items" pad={false}>
           <Table rows={r.by_item.map((x, i) => ({ ...x, id: i }))} search={false} csv="returned-items.csv" columns={[
@@ -68,7 +68,7 @@ export function ReturnsCard({ from, to }) {
           <Mini label="Returns" value={fmt(r.totals.returns)} sub={`${fmt(r.totals.refunds)} refund · ${fmt(r.totals.exchanges)} exch.`} />
           <Mini label="Return rate" value={pct(r.totals.return_rate_pct, 2)} sub="of sales value" />
           <Mini label="Value returned" value={money(r.totals.value)} sub={`${fmt(r.totals.units)} units`} />
-          <Mini label="Written off" value={fmt(r.totals.written_off)} sub={`cost ${money(r.totals.write_off_cost)}`} />
+          <Mini label="To quarantine" value={fmt(r.totals.quarantined)} sub={`${fmt(r.totals.in_quarantine_now)} units held now`} />
         </div>
         <div>
           <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Top reasons (units)</p>

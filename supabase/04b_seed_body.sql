@@ -10,7 +10,7 @@ declare
   v_tph numeric; v_ncons int; v_nlab int; v_rev numeric; k int; v_sale bigint; v_cust int; v_loc int; v_ts timestamptz;
   v_nlines int; j int; r numeric; v_pick int; v_qty numeric; v_item record; v_net numeric; v_tax numeric;
   v_ids int[]; v_w numeric[]; v_wsum numeric; v_season numeric; v_ci int;
-  v_main int; v_store int; v_mobile int; v_walkin int; v_inst int[]; v_indiv int[];
+  v_main int; v_store int; v_mobile int; v_quar int; v_walkin int; v_inst int[]; v_indiv int[];
   v_consult int; v_lab int; v_so int; v_tax_rate numeric := 0.18;
   v_sup record; v_po int; v_odate date; v_exp date; v_rdate date; v_rcpt int; v_amt numeric; v_q numeric; v_qr numeric;
   it record; v_wo int; v_started timestamptz; v_scr numeric; v_rw numeric; v_unit numeric; v_reason text;
@@ -63,9 +63,12 @@ begin
     ('MAIN','Main Pharmacy','Pharmacy','Dispensary counter at the clinic (POS)'),
     ('STORE','Clinic Store Room','Warehouse','Bulk stock and kit assembly bench'),
     ('MOBILE','Mobile Outreach Unit','Mobile','Stock carried to village outreach clinics');
+  insert into locations(code, name, location_type, description, sellable) values
+    ('QUAR','Damaged / Quarantine','Quarantine','Damaged, defective or expired returns held for inspection — counted in inventory, never sellable', false);
   select id into v_main from locations where code = 'MAIN';
   select id into v_store from locations where code = 'STORE';
   select id into v_mobile from locations where code = 'MOBILE';
+  select id into v_quar from locations where code = 'QUAR';
 
   insert into reason_codes(code, category, description, is_quality) values
     ('CYCLE_COUNT','adjustment','Cycle count correction',false),
@@ -402,7 +405,7 @@ begin
             v_sl.sale_id, v_sl.customer_id, v_sl.location_id, v_rr, 'Pharmacist on duty') returning id into v_ret;
     insert into return_lines(return_id, direction, sale_line_id, item_id, qty, unit_price, line_total, tax_amount, unit_cost, line_cost, disposition, reason_code)
     values (v_ret, 'in', v_sl.id, v_sl.item_id, 1, v_sl.unit_price, round(v_sl.line_total / v_sl.qty, 2), round(v_sl.tax_amount / v_sl.qty, 2),
-            v_sl.unit_cost, v_sl.unit_cost, case when v_rr in ('RT_DEFECTIVE','RT_EXPIRED','RT_PACKAGING','RT_REACTION') then 'write_off' else 'restock' end, v_rr);
+            v_sl.unit_cost, v_sl.unit_cost, case when v_rr in ('RT_DEFECTIVE','RT_EXPIRED','RT_PACKAGING','RT_REACTION') then 'quarantine' else 'restock' end, v_rr);
     if (select return_type from returns where id = v_ret) = 'Exchange' then
       insert into return_lines(return_id, direction, item_id, qty, unit_price, line_total, tax_amount, unit_cost, line_cost)
       select v_ret, 'out', i.id, 1, i.price, i.price, case when i.taxable then round(i.price * 0.18, 2) else 0 end, i.avg_cost, i.avg_cost
@@ -412,12 +415,19 @@ begin
     from (select coalesce(sum(line_total + tax_amount) filter (where direction='in'),0) rin,
                  coalesce(sum(line_total + tax_amount) filter (where direction='out'),0) rout from return_lines where return_id = v_ret) x
     where r.id = v_ret;
-    insert into inventory_transactions(created_at, item_id, location_id, qty_change, txn_type, unit_cost, ref_type, ref_id, ref_no, reason_code, note)
-    select r.return_date, v_sl.item_id, v_sl.location_id, 1, 'return', v_sl.unit_cost, 'return', r.id, r.return_number, v_rr, 'Historical return' from returns r where r.id = v_ret;
     if v_rr in ('RT_DEFECTIVE','RT_EXPIRED','RT_PACKAGING','RT_REACTION') then
+      -- quality failure: into Damaged / Quarantine; older ones have since been inspected and disposed
       insert into inventory_transactions(created_at, item_id, location_id, qty_change, txn_type, unit_cost, ref_type, ref_id, ref_no, reason_code, note)
-      select r.return_date, v_sl.item_id, v_sl.location_id, -1, 'write_off', v_sl.unit_cost, 'return', r.id, r.return_number, v_rr, 'Quality failure – written off'
-      from returns r where r.id = v_ret;
+      select r.return_date, v_sl.item_id, v_quar, 1, 'return', v_sl.unit_cost, 'return', r.id, r.return_number, v_rr,
+             'Quality failure from ' || (select sale_number from sales where id = v_sl.sale_id) || ' – held in quarantine, not sellable' from returns r where r.id = v_ret;
+      if (select return_date from returns where id = v_ret) < current_date - 30 then
+        insert into inventory_transactions(created_at, item_id, location_id, qty_change, txn_type, unit_cost, ref_type, reason_code, note)
+        select r.return_date + interval '6 days', v_sl.item_id, v_quar, -1, 'write_off', v_sl.unit_cost, 'adjustment', v_rr, 'Disposed after inspection'
+        from returns r where r.id = v_ret;
+      end if;
+    else
+      insert into inventory_transactions(created_at, item_id, location_id, qty_change, txn_type, unit_cost, ref_type, ref_id, ref_no, reason_code, note)
+      select r.return_date, v_sl.item_id, v_sl.location_id, 1, 'return', v_sl.unit_cost, 'return', r.id, r.return_number, v_rr, 'Historical return' from returns r where r.id = v_ret;
     end if;
   end loop;
 
@@ -451,6 +461,9 @@ begin
   select current_date - interval '1 minute', inv.item_id, inv.location_id, inv.qty_on_hand, 'opening', i.avg_cost, 'opening',
          'Go-live balance (migrated from Product Summary sheet)'
   from inventory inv join items i on i.id = inv.item_id where inv.qty_on_hand <> 0;
+  -- quarantine holds the recent quality returns that haven't been inspected yet
+  insert into inventory(item_id, location_id, qty_on_hand)
+  select item_id, v_quar, sum(qty_change) from inventory_transactions where location_id = v_quar group by item_id having sum(qty_change) > 0;
 
   -- reorder points: calculated from history, then aged (some stale) so periodic review has work to do
   update items i set reorder_point = greatest(1, round(ceil(dm.avg_daily * i.lead_time_days + 1.65 * dm.sd_daily * sqrt(greatest(i.lead_time_days,1))) * (0.8 + rnd() * 0.45))),

@@ -47,8 +47,10 @@ create table if not exists locations (
   code text unique not null,
   name text not null,
   location_type text,
-  description text
+  description text,
+  sellable boolean not null default true   -- false = Damaged / Quarantine: stock is visible but can't be sold, used or allocated
 );
+alter table locations add column if not exists sellable boolean not null default true;
 
 create table if not exists suppliers (
   id serial primary key,
@@ -541,6 +543,11 @@ declare v_new numeric; v_item record; v_loc text;
 begin
   select * into v_item from items where id = p_item;
   if v_item.item_type = 'service' or p_qty = 0 then return; end if;
+  -- quarantine locations only accept returns/transfers in and only release, dispose or adjust out
+  if p_type not in ('return','write_off','adjustment','transfer_in','transfer_out','opening')
+     and exists (select 1 from locations where id = p_loc and not sellable) then
+    raise exception '% is a quarantine location — its stock cannot be sold, assembled or received into', (select name from locations where id = p_loc);
+  end if;
   insert into inventory(item_id, location_id, qty_on_hand) values (p_item, p_loc, p_qty)
   on conflict (item_id, location_id) do update set qty_on_hand = inventory.qty_on_hand + excluded.qty_on_hand
   returning qty_on_hand into v_new;
@@ -747,7 +754,7 @@ declare
   v_loc int := (p->>'location_id')::int; v_qty numeric; v_already numeric;
   v_net numeric; v_tax numeric; v_cost numeric; v_refund numeric := 0; v_repl numeric := 0;
   v_reason text := p->>'reason_code'; v_tax_rate numeric := setting_num('tax_rate', 0.18);
-  v_disp text; v_quality boolean;
+  v_disp text; v_quality boolean; v_quar int;
 begin
   perform require_staff();
   select * into v_sale from sales where id = (p->>'sale_id')::bigint;
@@ -756,6 +763,9 @@ begin
   -- damaged, defective, expired or reaction-related goods can never go back on the shelf
   select is_quality into v_quality from reason_codes where code = v_reason;
   if v_quality is null then raise exception 'Unknown return reason %', v_reason; end if;
+  if exists (select 1 from locations where id = v_loc and not sellable) then raise exception 'Choose the counter/store the customer returned to, not the quarantine area'; end if;
+  select id into v_quar from locations where not sellable order by id limit 1;
+  if v_quality and v_quar is null then raise exception 'No Damaged / Quarantine location exists'; end if;
   if jsonb_array_length(coalesce(p->'lines','[]'::jsonb)) = 0 then raise exception 'Select at least one item to return'; end if;
   if p->>'return_type' = 'Exchange' and jsonb_array_length(coalesce(p->'replacements','[]'::jsonb)) = 0 then
     raise exception 'An exchange needs at least one replacement item';
@@ -777,17 +787,21 @@ begin
     v_net := round(v_sl.line_total / v_sl.qty * v_qty, 2);
     v_tax := round(v_sl.tax_amount / v_sl.qty * v_qty, 2);
     v_cost := round(v_sl.unit_cost * v_qty, 2);
-    v_disp := case when v_quality then 'write_off' else coalesce(nullif(l->>'disposition',''), 'restock') end;
-    if v_disp not in ('restock','write_off') then raise exception 'Unknown disposition %', v_disp; end if;
+    -- quality failures (damaged, defective, expired, reaction) go to Damaged / Quarantine: still in inventory, never sellable
+    v_disp := case when v_quality then 'quarantine' else coalesce(nullif(l->>'disposition',''), 'restock') end;
+    if v_disp not in ('restock','write_off') and not (v_disp = 'quarantine' and v_quality) then raise exception 'Unknown disposition %', v_disp; end if;
     insert into return_lines(return_id, direction, sale_line_id, item_id, qty, unit_price, line_total, tax_amount, unit_cost, line_cost, disposition, reason_code)
     values (v_ret, 'in', v_sl.id, v_sl.item_id, v_qty, v_sl.unit_price, v_net, v_tax, v_sl.unit_cost, v_cost, v_disp, v_reason);
-    -- resaleable goods come back into inventory at their original cost (written-off goods don't touch average cost)
-    if v_disp = 'restock' then perform _receive_cost(v_sl.item_id, v_qty, v_sl.unit_cost); end if;
-    perform _inv_move(v_sl.item_id, v_loc, v_qty, 'return', v_sl.unit_cost, 'return', v_ret, v_no, v_reason, 'Returned from ' || v_sale.sale_number);
-    -- quality failures are pulled out of sellable stock immediately
-    if v_disp = 'write_off' then
-      perform _inv_move(v_sl.item_id, v_loc, -v_qty, 'write_off', v_sl.unit_cost, 'return', v_ret, v_no, v_reason,
-        case when v_quality then 'Damaged/defective return – quarantined & written off, not restocked' else 'Return written off (not resaleable)' end);
+    -- goods come back into inventory at their original cost (revenue and cost of goods are both reversed)
+    if v_disp <> 'write_off' then perform _receive_cost(v_sl.item_id, v_qty, v_sl.unit_cost); end if;
+    if v_disp = 'quarantine' then
+      perform _inv_move(v_sl.item_id, v_quar, v_qty, 'return', v_sl.unit_cost, 'return', v_ret, v_no, v_reason,
+        'Quality failure from ' || v_sale.sale_number || ' – held in quarantine, not sellable');
+    else
+      perform _inv_move(v_sl.item_id, v_loc, v_qty, 'return', v_sl.unit_cost, 'return', v_ret, v_no, v_reason, 'Returned from ' || v_sale.sale_number);
+      if v_disp = 'write_off' then
+        perform _inv_move(v_sl.item_id, v_loc, -v_qty, 'write_off', v_sl.unit_cost, 'return', v_ret, v_no, v_reason, 'Return written off (not resaleable)');
+      end if;
     end if;
     v_refund := v_refund + v_net + v_tax;
   end loop;
@@ -826,6 +840,9 @@ begin
   insert into transfers(item_id, from_location_id, to_location_id, qty, note, user_id, user_name)
   values (v_item, v_from, v_to, v_qty, p->>'note', auth.uid(), current_user_name()) returning id, transfer_number into v_id, v_no;
   select avg_cost into v_cost from items where id = v_item;
+  if exists (select 1 from locations where id = v_from and not sellable) and exists (select 1 from locations where id = v_to and sellable) then
+    perform require_manager();   -- releasing quarantined stock back to sale is a manager decision
+  end if;
   perform _inv_move(v_item, v_from, -v_qty, 'transfer_out', v_cost, 'transfer', v_id, v_no, null, p->>'note');
   perform _inv_move(v_item, v_to, v_qty, 'transfer_in', v_cost, 'transfer', v_id, v_no, null, p->>'note');
   perform _log('Stock transfer', v_no || ' · ' || v_qty || ' × ' || (select name from items where id = v_item) || ' · ' ||
@@ -1233,7 +1250,7 @@ language sql stable security definer set search_path = public as $$
                  join sales_orders so on so.id = sol.so_id where so.status = 'Order Placed' and sol.item_id = i.id and so.location_id = l.id),0),0))
             order by l.id)
           from locations l left join inventory inv on inv.item_id = i.id and inv.location_id = l.id
-          where l.location_type <> 'Internal')) as x
+          where l.location_type <> 'Internal' and l.sellable)) as x
     from items i where i.active and i.sellable and i.item_type <> 'service'
   ) t
   where auth.uid() is not null
@@ -1307,6 +1324,55 @@ begin
 end $$;
 
 
+-- ---------- Damaged / Quarantine -----------------------------------------
+-- What is sitting in quarantine, why it came in (reason codes) and which returns it came from.
+create or replace function get_quarantine() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform require_staff();
+  return (
+  select coalesce(jsonb_agg(row_to_json(t)::jsonb order by t.last_in desc), '[]') from (
+    select inv.item_id, inv.location_id, l.name as location, i.sku, i.name, i.category, inv.qty_on_hand as qty, i.avg_cost,
+      round(inv.qty_on_hand * i.avg_cost, 2) as value,
+      (select max(created_at) from inventory_transactions x where x.item_id = inv.item_id and x.location_id = inv.location_id and x.qty_change > 0) as last_in,
+      (select string_agg(distinct coalesce(rc.description, x.reason_code), ', ') from inventory_transactions x
+         left join reason_codes rc on rc.code = x.reason_code
+         where x.item_id = inv.item_id and x.location_id = inv.location_id and x.qty_change > 0 and x.reason_code is not null) as reasons,
+      (select string_agg(distinct x.reason_code, ', ') from inventory_transactions x
+         where x.item_id = inv.item_id and x.location_id = inv.location_id and x.qty_change > 0 and x.reason_code is not null) as reason_codes,
+      (select string_agg(distinct x.ref_no, ', ') from inventory_transactions x
+         where x.item_id = inv.item_id and x.location_id = inv.location_id and x.qty_change > 0 and x.ref_no is not null) as refs
+    from inventory inv join locations l on l.id = inv.location_id join items i on i.id = inv.item_id
+    where not l.sellable and inv.qty_on_hand > 0) t);
+end $$;
+
+-- Close out quarantined stock: dispose (write off as a loss) or release back to a sellable location (manager).
+create or replace function quarantine_resolve(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare v_item int := (p->>'item_id')::int; v_qty numeric := (p->>'qty')::numeric; v_action text := p->>'action';
+        v_quar int := (p->>'location_id')::int; v_on numeric; v_cost numeric; v_name text; v_t jsonb;
+begin
+  perform require_staff();
+  if v_quar is null then select id into v_quar from locations where not sellable order by id limit 1; end if;
+  if not exists (select 1 from locations where id = v_quar and not sellable) then raise exception 'That is not a quarantine location'; end if;
+  select coalesce(qty_on_hand,0) into v_on from inventory where item_id = v_item and location_id = v_quar;
+  if v_qty is null or v_qty <= 0 then raise exception 'Quantity must be positive'; end if;
+  if v_qty > coalesce(v_on,0) then raise exception 'Only % in quarantine', coalesce(v_on,0); end if;
+  select avg_cost, name into v_cost, v_name from items where id = v_item;
+  if v_action = 'dispose' then
+    perform _inv_move(v_item, v_quar, -v_qty, 'write_off', v_cost, 'adjustment', null, null, coalesce(p->>'reason_code', 'DAMAGED'),
+      coalesce(nullif(p->>'note',''), 'Disposed after inspection'));
+    perform _log('Quarantine disposed', v_name || ' ×' || v_qty || ' · loss ' || to_char(v_qty * v_cost, 'FM999,999,990'), 'adjustment', null);
+    return jsonb_build_object('action', 'dispose', 'qty', v_qty, 'loss', round(v_qty * v_cost, 2));
+  elsif v_action = 'release' then
+    v_t := inv_transfer(jsonb_build_object('item_id', v_item, 'from_location_id', v_quar, 'to_location_id', (p->>'to_location_id')::int, 'qty', v_qty,
+             'note', coalesce(nullif(p->>'note',''), 'Inspected – OK to sell, released from quarantine')));
+    return jsonb_build_object('action', 'release', 'qty', v_qty) || v_t;
+  end if;
+  raise exception 'Action must be dispose or release';
+end $$;
+
+
 -- =====================================================================
 -- ROSBREN ERP  —  03 REPORTING, PLANNING & ANALYTICS
 -- Every number is computed live from transactions; nothing is typed in.
@@ -1339,7 +1405,7 @@ create or replace function _positions()
 returns table(item_id int, on_hand numeric, allocated numeric, on_order numeric, in_production numeric)
 language sql stable security definer set search_path = public as $$
   select i.id,
-    coalesce((select sum(qty_on_hand) from inventory where item_id = i.id), 0),
+    coalesce((select sum(qty_on_hand) from inventory v join locations l on l.id = v.location_id where v.item_id = i.id and l.sellable), 0),  -- quarantine excluded
     coalesce((select sum(sol.qty) from sales_order_lines sol join sales_orders so on so.id = sol.so_id
               where so.status = 'Order Placed' and sol.item_id = i.id), 0),
     coalesce((select sum(pol.qty_ordered - pol.qty_received) from purchase_order_lines pol join purchase_orders po on po.id = pol.po_id
@@ -1701,8 +1767,11 @@ begin
        'value', coalesce((select sum(line_total) from rin),0),
        'refunded', coalesce((select sum(refund_total - replacement_total) from r where net_amount < 0),0),
        'restocked', coalesce((select sum(qty) from rin where disposition = 'restock'),0),
-       'written_off', coalesce((select sum(qty) from rin where disposition is distinct from 'restock'),0),
-       'write_off_cost', coalesce((select sum(line_cost) from rin where disposition is distinct from 'restock'),0),
+       'quarantined', coalesce((select sum(qty) from rin where disposition = 'quarantine'),0),
+       'quarantined_cost', coalesce((select sum(line_cost) from rin where disposition = 'quarantine'),0),
+       'written_off', coalesce((select sum(qty) from rin where disposition = 'write_off'),0),
+       'write_off_cost', coalesce((select sum(line_cost) from rin where disposition = 'write_off'),0),
+       'in_quarantine_now', coalesce((select sum(v.qty_on_hand) from inventory v join locations l on l.id = v.location_id where not l.sellable),0),
        'quality', coalesce((select sum(qty) from rin join reason_codes c on c.code = rin.rc where c.is_quality),0),
        'return_rate_pct', (select round(100 * coalesce((select sum(line_total) from rin),0) / nullif(v,0), 2) from rev),
        'sales_value', (select v from rev)),
@@ -1806,7 +1875,7 @@ begin
     ) r(sku, qty, basis) join items i on i.sku = r.sku),
   stock as (
     select q.*, coalesce((select qty_on_hand from inventory where item_id = q.id and location_id = v_mobile), 0) at_mobile,
-      coalesce((select sum(qty_on_hand) from inventory where item_id = q.id and location_id <> v_mobile), 0) elsewhere,
+      coalesce((select sum(qty_on_hand) from inventory v join locations l on l.id = v.location_id where v.item_id = q.id and v.location_id <> v_mobile and l.sellable), 0) elsewhere,
       coalesce((select qty_on_hand from inventory where item_id = q.id and location_id = v_store), 0) at_store
     from req q),
   plan as (
@@ -1840,7 +1909,8 @@ begin
   select id into v_store from locations where code = 'STORE';
   for k in select * from jsonb_array_elements(v_plan->'kits') loop
     v_need := (k->>'transfer_qty')::numeric;
-    for src in select location_id, qty_on_hand from inventory where item_id = (k->>'id')::int and location_id <> v_mobile and qty_on_hand > 0
+    for src in select location_id, qty_on_hand from inventory v where item_id = (k->>'id')::int and location_id <> v_mobile and qty_on_hand > 0
+               and exists (select 1 from locations l where l.id = v.location_id and l.sellable)
                order by (location_id = v_store) desc, qty_on_hand desc loop
       exit when v_need <= 0;
       v_move := least(v_need, src.qty_on_hand);
@@ -1892,7 +1962,7 @@ declare
   v_tph numeric; v_ncons int; v_nlab int; v_rev numeric; k int; v_sale bigint; v_cust int; v_loc int; v_ts timestamptz;
   v_nlines int; j int; r numeric; v_pick int; v_qty numeric; v_item record; v_net numeric; v_tax numeric;
   v_ids int[]; v_w numeric[]; v_wsum numeric; v_season numeric; v_ci int;
-  v_main int; v_store int; v_mobile int; v_walkin int; v_inst int[]; v_indiv int[];
+  v_main int; v_store int; v_mobile int; v_quar int; v_walkin int; v_inst int[]; v_indiv int[];
   v_consult int; v_lab int; v_so int; v_tax_rate numeric := 0.18;
   v_sup record; v_po int; v_odate date; v_exp date; v_rdate date; v_rcpt int; v_amt numeric; v_q numeric; v_qr numeric;
   it record; v_wo int; v_started timestamptz; v_scr numeric; v_rw numeric; v_unit numeric; v_reason text;
@@ -1945,9 +2015,12 @@ begin
     ('MAIN','Main Pharmacy','Pharmacy','Dispensary counter at the clinic (POS)'),
     ('STORE','Clinic Store Room','Warehouse','Bulk stock and kit assembly bench'),
     ('MOBILE','Mobile Outreach Unit','Mobile','Stock carried to village outreach clinics');
+  insert into locations(code, name, location_type, description, sellable) values
+    ('QUAR','Damaged / Quarantine','Quarantine','Damaged, defective or expired returns held for inspection — counted in inventory, never sellable', false);
   select id into v_main from locations where code = 'MAIN';
   select id into v_store from locations where code = 'STORE';
   select id into v_mobile from locations where code = 'MOBILE';
+  select id into v_quar from locations where code = 'QUAR';
 
   insert into reason_codes(code, category, description, is_quality) values
     ('CYCLE_COUNT','adjustment','Cycle count correction',false),
@@ -2284,7 +2357,7 @@ begin
             v_sl.sale_id, v_sl.customer_id, v_sl.location_id, v_rr, 'Pharmacist on duty') returning id into v_ret;
     insert into return_lines(return_id, direction, sale_line_id, item_id, qty, unit_price, line_total, tax_amount, unit_cost, line_cost, disposition, reason_code)
     values (v_ret, 'in', v_sl.id, v_sl.item_id, 1, v_sl.unit_price, round(v_sl.line_total / v_sl.qty, 2), round(v_sl.tax_amount / v_sl.qty, 2),
-            v_sl.unit_cost, v_sl.unit_cost, case when v_rr in ('RT_DEFECTIVE','RT_EXPIRED','RT_PACKAGING','RT_REACTION') then 'write_off' else 'restock' end, v_rr);
+            v_sl.unit_cost, v_sl.unit_cost, case when v_rr in ('RT_DEFECTIVE','RT_EXPIRED','RT_PACKAGING','RT_REACTION') then 'quarantine' else 'restock' end, v_rr);
     if (select return_type from returns where id = v_ret) = 'Exchange' then
       insert into return_lines(return_id, direction, item_id, qty, unit_price, line_total, tax_amount, unit_cost, line_cost)
       select v_ret, 'out', i.id, 1, i.price, i.price, case when i.taxable then round(i.price * 0.18, 2) else 0 end, i.avg_cost, i.avg_cost
@@ -2294,12 +2367,19 @@ begin
     from (select coalesce(sum(line_total + tax_amount) filter (where direction='in'),0) rin,
                  coalesce(sum(line_total + tax_amount) filter (where direction='out'),0) rout from return_lines where return_id = v_ret) x
     where r.id = v_ret;
-    insert into inventory_transactions(created_at, item_id, location_id, qty_change, txn_type, unit_cost, ref_type, ref_id, ref_no, reason_code, note)
-    select r.return_date, v_sl.item_id, v_sl.location_id, 1, 'return', v_sl.unit_cost, 'return', r.id, r.return_number, v_rr, 'Historical return' from returns r where r.id = v_ret;
     if v_rr in ('RT_DEFECTIVE','RT_EXPIRED','RT_PACKAGING','RT_REACTION') then
+      -- quality failure: into Damaged / Quarantine; older ones have since been inspected and disposed
       insert into inventory_transactions(created_at, item_id, location_id, qty_change, txn_type, unit_cost, ref_type, ref_id, ref_no, reason_code, note)
-      select r.return_date, v_sl.item_id, v_sl.location_id, -1, 'write_off', v_sl.unit_cost, 'return', r.id, r.return_number, v_rr, 'Quality failure – written off'
-      from returns r where r.id = v_ret;
+      select r.return_date, v_sl.item_id, v_quar, 1, 'return', v_sl.unit_cost, 'return', r.id, r.return_number, v_rr,
+             'Quality failure from ' || (select sale_number from sales where id = v_sl.sale_id) || ' – held in quarantine, not sellable' from returns r where r.id = v_ret;
+      if (select return_date from returns where id = v_ret) < current_date - 30 then
+        insert into inventory_transactions(created_at, item_id, location_id, qty_change, txn_type, unit_cost, ref_type, reason_code, note)
+        select r.return_date + interval '6 days', v_sl.item_id, v_quar, -1, 'write_off', v_sl.unit_cost, 'adjustment', v_rr, 'Disposed after inspection'
+        from returns r where r.id = v_ret;
+      end if;
+    else
+      insert into inventory_transactions(created_at, item_id, location_id, qty_change, txn_type, unit_cost, ref_type, ref_id, ref_no, reason_code, note)
+      select r.return_date, v_sl.item_id, v_sl.location_id, 1, 'return', v_sl.unit_cost, 'return', r.id, r.return_number, v_rr, 'Historical return' from returns r where r.id = v_ret;
     end if;
   end loop;
 
@@ -2333,6 +2413,9 @@ begin
   select current_date - interval '1 minute', inv.item_id, inv.location_id, inv.qty_on_hand, 'opening', i.avg_cost, 'opening',
          'Go-live balance (migrated from Product Summary sheet)'
   from inventory inv join items i on i.id = inv.item_id where inv.qty_on_hand <> 0;
+  -- quarantine holds the recent quality returns that haven't been inspected yet
+  insert into inventory(item_id, location_id, qty_on_hand)
+  select item_id, v_quar, sum(qty_change) from inventory_transactions where location_id = v_quar group by item_id having sum(qty_change) > 0;
 
   -- reorder points: calculated from history, then aged (some stale) so periodic review has work to do
   update items i set reorder_point = greatest(1, round(ceil(dm.avg_daily * i.lead_time_days + 1.65 * dm.sd_daily * sqrt(greatest(i.lead_time_days,1))) * (0.8 + rnd() * 0.45))),

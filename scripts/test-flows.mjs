@@ -27,11 +27,21 @@ const ret = await rpc(`select process_return($1) r`, [{ sale_id: saleId, locatio
   lines: [{ sale_line_id: lines.find(l => l.sku === 'HY-001').id, qty: 1, disposition: 'write_off' }], replacements: [{ item_id: ids['HY-001'], qty: 1 }] }]);
 ok('exchange (quality failure, write-off)', ret);
 ok('EXPECT DENY over-return', await rpc(`select process_return($1)`, [{ sale_id: saleId, location_id: loc.MAIN, return_type: 'Return', reason_code: 'RT_WRONG', lines: [{ sale_line_id: lines.find(l => l.sku === 'HY-001').id, qty: 1 }] }]));
-{ const before = await oh('PH-001','MAIN');
+{ const before = await oh('PH-001','MAIN'), qBefore = Number(await oh('PH-001','QUAR') || 0);
+  const posBefore = (await q(`select sum(qty_on_hand) on_hand from inventory v join locations l on l.id=v.location_id where l.sellable and v.item_id=$1`, [ids['PH-001']]))[0].on_hand;
   const dmg = await rpc(`select process_return($1) r`, [{ sale_id: saleId, location_id: loc.MAIN, return_type: 'Return', reason_code: 'RT_PACKAGING', lines: [{ sale_line_id: lines.find(l => l.sku === 'PH-001').id, qty: 1, disposition: 'restock' }] }]);
-  const after = await oh('PH-001','MAIN');
+  const after = await oh('PH-001','MAIN'), qAfter = Number(await oh('PH-001','QUAR') || 0);
+  const posAfter = (await q(`select sum(qty_on_hand) on_hand from inventory v join locations l on l.id=v.location_id where l.sellable and v.item_id=$1`, [ids['PH-001']]))[0].on_hand;
   const disp = (await q(`select disposition from return_lines where return_id=$1`, [dmg.r?.id]))[0];
-  ok('damaged return forced to write-off even if "restock" sent', { before, after, unchanged: Number(before) === Number(after), disp: disp?.disposition, ERROR: Number(before) === Number(after) && disp?.disposition === 'write_off' ? undefined : 'restocked!' }); }
+  const good = Number(before) === Number(after) && qAfter === qBefore + 1 && disp?.disposition === 'quarantine' && Number(posBefore) === Number(posAfter) && dmg.r?.refund_total > 0;
+  ok('damaged return → Damaged/Quarantine (not sellable), refund given, even if "restock" sent', { MAIN: [before, after], QUAR: [qBefore, qAfter], sellable_on_hand: [posBefore, posAfter], disp: disp?.disposition, refund: dmg.r?.refund_total, ERROR: good ? undefined : 'wrong' }); }
+ok('EXPECT DENY sell from quarantine', await rpc(`select pos_checkout($1)`, [{ location_id: loc.QUAR, lines: [{ item_id: ids['PH-001'], qty: 1 }] }]));
+ok('EXPECT DENY return into quarantine as counter', await rpc(`select process_return($1)`, [{ sale_id: saleId, location_id: loc.QUAR, return_type: 'Return', reason_code: 'RT_WRONG', lines: [{ sale_line_id: lines.find(l => l.sku === 'PH-001').id, qty: 1 }] }]));
+ok('quarantine list shows item + reason code', (await rpc(`select get_quarantine() r`)).r?.find(x => x.sku === 'PH-001'));
+ok('EXPECT DENY pharmacist releases quarantine to sale', await rpc(`select quarantine_resolve($1)`, [{ item_id: ids['PH-001'], qty: 1, action: 'release', to_location_id: loc.MAIN }]));
+{ const q0 = Number(await oh('PH-001','QUAR'));
+  const r = await rpc(`select quarantine_resolve($1) r`, [{ item_id: ids['PH-001'], qty: 1, action: 'dispose' }]);
+  ok('pharmacist disposes quarantined stock (write-off)', { ...r, QUAR: [q0, Number(await oh('PH-001','QUAR'))] }); }
 ok('return paracetamol', await rpc(`select process_return($1) r`, [{ sale_id: saleId, location_id: loc.MAIN, return_type: 'Return', reason_code: 'RT_NOT_NEEDED', lines: [{ sale_line_id: lines.find(l => l.sku === 'PH-001').id, qty: 1 }] }]));
 ok('transfer', await rpc(`select inv_transfer($1) r`, [{ item_id: ids['PH-001'], from_location_id: loc.STORE, to_location_id: loc.MOBILE, qty: 5, note: 'test' }]));
 ok('cycle count', await rpc(`select inv_adjust($1) r`, [{ item_id: ids['PH-003'], location_id: loc.MAIN, mode: 'count', qty: 3, reason_code: 'CYCLE_COUNT' }]));

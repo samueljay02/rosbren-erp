@@ -35,7 +35,7 @@ export default function Inventory() {
         </div>
         <Table rows={rows} onRowClick={setDetail} csv="inventory.csv" dense initialSort={{ key: 'name', dir: 'asc' }} columns={[
           { key: 'name', label: 'Item', render: (r) => <div><b>{r.name}</b><div className="text-xs text-slate-500">{r.sku} · shelf {r.shelf || '—'}</div></div>, search: (r) => r.name + r.sku + r.barcode },
-          ...L.locations.map((l) => ({ key: 'loc' + l.id, label: l.code, align: 'right', render: (r) => fmt(r.by_location?.[l.id]), sortValue: (r) => num(r.by_location?.[l.id]), csv: (r) => r.by_location?.[l.id] })),
+          ...L.allLocations.map((l) => ({ key: 'loc' + l.id, label: l.sellable === false ? 'QUAR (not sellable)' : l.code, align: 'right', render: (r) => fmt(r.by_location?.[l.id]), sortValue: (r) => num(r.by_location?.[l.id]), csv: (r) => r.by_location?.[l.id] })),
           { key: 'on_hand', label: 'On hand', align: 'right', render: (r) => <b>{fmt(r.on_hand)}</b> },
           { key: 'allocated', label: 'Allocated', align: 'right', render: (r) => fmt(r.allocated) },
           { key: 'available', label: 'Available', align: 'right', render: (r) => fmt(r.available) },
@@ -68,10 +68,10 @@ function Transfer() {
       <Card title="Move stock">
         <div className="space-y-3">
           <ScanInput onItem={setItem} filter={(i) => i.item_type !== 'service'} placeholder="Scan or search the item to move…" />
-          {item && <div className="rounded-lg bg-brand-50 p-3 text-sm"><b>{item.name}</b> — {L.locations.map((l) => `${l.code}: ${fmt(oh[l.id] || 0)}`).join(' · ')}</div>}
+          {item && <div className="rounded-lg bg-brand-50 p-3 text-sm"><b>{item.name}</b> — {L.allLocations.map((l) => `${l.code}: ${fmt(oh[l.id] || 0)}`).join(' · ')}</div>}
           <div className="grid grid-cols-3 gap-3">
-            <Field label="From"><Select value={f.from} onChange={(e) => setF({ ...f, from: Number(e.target.value) })} options={L.locations.map((l) => ({ value: l.id, label: l.name }))} /></Field>
-            <Field label="To"><Select value={f.to} onChange={(e) => setF({ ...f, to: Number(e.target.value) })} options={L.locations.map((l) => ({ value: l.id, label: l.name }))} /></Field>
+            <Field label="From"><Select value={f.from} onChange={(e) => setF({ ...f, from: Number(e.target.value) })} options={L.allLocations.map((l) => ({ value: l.id, label: l.name }))} /></Field>
+            <Field label="To"><Select value={f.to} onChange={(e) => setF({ ...f, to: Number(e.target.value) })} options={L.allLocations.map((l) => ({ value: l.id, label: l.name }))} /></Field>
             <Field label="Quantity"><Input type="number" min="1" value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} /></Field>
           </div>
           <Field label="Note"><Input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="e.g. restock dispensary shelf" /></Field>
@@ -106,7 +106,7 @@ function Adjust({ status }) {
     <div className="grid gap-4 lg:grid-cols-2">
       <Card title="Cycle count or adjustment">
         <div className="space-y-3">
-          <Field label="Location"><Select value={loc} onChange={(e) => setLoc(Number(e.target.value))} options={L.locations.map((l) => ({ value: l.id, label: l.name }))} /></Field>
+          <Field label="Location"><Select value={loc} onChange={(e) => setLoc(Number(e.target.value))} options={L.allLocations.map((l) => ({ value: l.id, label: l.name }))} /></Field>
           <ScanInput onItem={(it) => { setItem(it); setQty(''); }} filter={(i) => i.item_type !== 'service'} placeholder="Scan the shelf item…" />
           {item && <>
             <div className="rounded-lg bg-brand-50 p-3 text-sm"><b>{item.name}</b> · system quantity here: <b>{fmt(current)}</b></div>
@@ -167,7 +167,7 @@ function ItemDetail({ item, onClose }) {
   return (
     <Modal open onClose={onClose} title={item.name} wide>
       <div className="mb-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-        {L.locations.map((l) => <div key={l.id} className="rounded-lg bg-slate-50 p-3"><div className="text-xs font-bold uppercase text-slate-500">{l.name}</div><div className="text-xl font-black">{fmt(item.by_location?.[l.id])}</div></div>)}
+        {L.allLocations.map((l) => <div key={l.id} className={l.sellable === false ? 'rounded-lg bg-red-50 p-3 ring-1 ring-red-200' : 'rounded-lg bg-slate-50 p-3'}><div className={l.sellable === false ? 'text-xs font-bold uppercase text-red-700' : 'text-xs font-bold uppercase text-slate-500'}>{l.name}{l.sellable === false && ' · not sellable'}</div><div className="text-xl font-black">{fmt(item.by_location?.[l.id])}</div></div>)}
         <div className="rounded-lg bg-brand-50 p-3"><div className="text-xs font-bold uppercase text-brand-700">Avg cost · Value</div><div className="font-black">{fmt(item.avg_cost)} · {money(item.value)}</div></div>
       </div>
       {num(item.backordered) > 0 && <p className="mb-3 flex items-center gap-2 rounded-lg bg-red-50 p-2 text-sm text-red-800"><AlertTriangle size={16} />{fmt(item.backordered)} backordered — estimated available {d(item.est_available_date)} ({item.eta_basis}).</p>}

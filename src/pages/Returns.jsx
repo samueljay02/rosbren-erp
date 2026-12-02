@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Search, Undo2, Repeat, Trash2, ShieldAlert } from 'lucide-react';
+import { useAuth } from '../auth/Auth';
+import { Search, Undo2, Repeat, Trash2, ShieldAlert, PackageCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import { useData, useLookups, useAction } from '../lib/hooks';
-import { Page, Card, Btn, Field, Input, Select, Table, StatusBadge, Badge, Textarea, Tabs, cx } from '../components/ui';
+import { Page, Card, Btn, Field, Input, Select, Table, StatusBadge, Badge, Textarea, Tabs, Modal, Stat, cx } from '../components/ui';
 import { ScanInput, CameraScanner } from '../components/Scanner';
 import { money, fmt, dt, num } from '../lib/format';
 
@@ -18,12 +19,13 @@ export default function Returns() {
     const [rets, lines, recent] = await Promise.all([api.select('returns', { order: 'return_date desc' }), api.select('return_lines'), api.select('sales', { order: 'sale_date desc', limit: 25 })]);
     return { rets, lines, recent };
   });
+  const { data: quar } = useData(() => api.rpc('get_quarantine'));
   return (
     <Page title="Returns & Exchanges" subtitle="Look up the original receipt, return items to inventory with a reason code, and reverse revenue and cost automatically."
       concept={<><p><b>Return:</b> the customer gets their money back. The system reverses <b>revenue</b> (at the price actually paid, after discounts, plus VAT) and <b>cost of goods</b> (at the original unit cost) and puts the units back into inventory.</p>
         <p><b>Exchange:</b> the returned item comes back and replacement items go out as a new sale inside the same document; the customer pays or is refunded only the <b>difference</b>.</p>
-        <p><b>Quality failures</b> (defective, expired, adverse reaction) are returned to inventory and then immediately <b>quarantined & written off</b> with the reason code, so they never get resold — and they show up in quality reporting and inventory losses on the P&amp;L.</p></>}>
-      <Tabs value={tab} onChange={setTab} tabs={[{ value: 'new', label: 'Process return / exchange' }, { value: 'history', label: 'History', count: hist?.rets.length }]} />
+        <p><b>Quality failures</b> (defective, damaged packaging, expired, adverse reaction) still come back into inventory with their reason code — but into the <b>Damaged / Quarantine</b> location, which can never be sold, allocated or used in kits. Revenue and cost of goods are reversed like any return. After inspection, staff <b>dispose</b> of the stock (an inventory loss on the P&amp;L) or a manager <b>releases</b> it back to a sellable location.</p></>}>
+      <Tabs value={tab} onChange={setTab} tabs={[{ value: 'new', label: 'Process return / exchange' }, { value: 'quarantine', label: 'Damaged / Quarantine', count: quar?.length }, { value: 'history', label: 'History', count: hist?.rets.length }]} />
       {tab === 'new' && <>
         <Card className="mb-4">
           <div className="flex flex-wrap items-end gap-3">
@@ -37,6 +39,7 @@ export default function Returns() {
         <CameraScanner open={cam} onClose={() => setCam(false)} onScan={(c) => { setCam(false); lookup(c); }} />
         {sale && <ReturnForm key={sale.sale.id} sale={sale} onDone={() => { setSale(null); setNum(''); }} />}
       </>}
+      {tab === 'quarantine' && <Quarantine rows={quar} />}
       {tab === 'history' && hist && <History hist={hist} />}
     </Page>
   );
@@ -81,7 +84,7 @@ function ReturnForm({ sale, onDone }) {
               <td className="px-3 py-2 text-right">{fmt(left)}</td>
               <td className="px-3 py-2"><Input type="number" min="0" max={left} disabled={left <= 0} value={s.qty || ''} onChange={(e) => setSel({ ...sel, [l.id]: { ...s, qty: Math.min(left, Math.max(0, Number(e.target.value))) } })} className="w-20" /></td>
               <td className="px-3 py-2">{isQuality
-                ? <span className="inline-flex w-48 items-center gap-1.5 rounded-lg bg-red-50 px-2.5 py-2 text-xs font-semibold text-red-800 ring-1 ring-red-200"><ShieldAlert size={14} />Write off — not restocked</span>
+                ? <span className="inline-flex w-48 items-center gap-1.5 rounded-lg bg-red-50 px-2.5 py-2 text-xs font-semibold text-red-800 ring-1 ring-red-200"><ShieldAlert size={14} />To Damaged / Quarantine</span>
                 : <Select value={s.disposition || 'restock'} onChange={(e) => setSel({ ...sel, [l.id]: { ...s, disposition: e.target.value } })}
                     options={[{ value: 'restock', label: 'Restock (sellable)' }, { value: 'write_off', label: 'Write off (not resaleable)' }]} className="w-48" />}</td>
             </tr>;
@@ -95,8 +98,8 @@ function ReturnForm({ sale, onDone }) {
             {['Return', 'Exchange'].map((t) => <button key={t} onClick={() => setType(t)} className={cx('flex items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-bold ring-1', type === t ? 'bg-brand-600 text-white ring-brand-600' : 'ring-slate-300')}>{t === 'Return' ? <Undo2 size={15} /> : <Repeat size={15} />}{t}</button>)}
           </div>
           <Field label="Reason code"><Select value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Select reason…" options={reasons.map((r) => ({ value: r.code, label: `${r.description}${r.is_quality ? ' (quality)' : ''}` }))} /></Field>
-          {isQuality && <div className="flex gap-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900"><ShieldAlert size={16} />Damaged / defective / expired: these items are quarantined and written off automatically — they do not go back into sellable stock. The loss is recorded as an inventory write-off and shows in the returns report.</div>}
-          <Field label="Return to location"><Select value={loc} onChange={(e) => setLoc(e.target.value)} options={L.locations.map((l) => ({ value: l.id, label: l.name }))} /></Field>
+          {isQuality && <div className="flex gap-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900"><ShieldAlert size={16} />Quality failure: the items come back into inventory at the <b>Damaged / Quarantine</b> location with this reason code. They stay visible in stock but can't be sold. The customer is still refunded, and revenue and cost are reversed.</div>}
+          <Field label={isQuality ? 'Returned at (counter / store)' : 'Return to location'}><Select value={loc} onChange={(e) => setLoc(e.target.value)} options={L.locations.map((l) => ({ value: l.id, label: l.name }))} /></Field>
           {type === 'Exchange' && <div><div className="mb-1 text-xs font-bold uppercase text-slate-600">Replacement items</div>
             <ScanInput autoFocus={false} onItem={(it) => setRepl((r) => [...r, { item: it, qty: 1 }])} filter={(i) => i.sellable && i.item_type !== 'service'} placeholder="Scan replacement…" />
             {repl.map((r, i) => <div key={i} className="mt-2 flex items-center gap-2 text-sm"><span className="flex-1">{r.item.name}</span>
@@ -120,7 +123,7 @@ function History({ hist }) {
   const L = useLookups();
   const rows = hist.rets.map((r) => {
     const ls = hist.lines.filter((l) => l.return_id === r.id);
-    return { ...r, items: ls.map((l) => `${l.direction === 'in' ? '↩' : '→'} ${fmt(l.qty)} ${L.itemById[l.item_id]?.name}${l.disposition === 'write_off' ? ' (written off)' : ''}`).join('; '),
+    return { ...r, items: ls.map((l) => `${l.direction === 'in' ? '↩' : '→'} ${fmt(l.qty)} ${L.itemById[l.item_id]?.name}${l.disposition === 'write_off' ? ' (written off)' : l.disposition === 'quarantine' ? ' (to quarantine)' : ''}`).join('; '),
       reason: L.reasons.find((x) => x.code === r.reason_code), customer: L.custById[r.customer_id]?.name };
   });
   return (
@@ -136,5 +139,56 @@ function History({ hist }) {
         { key: 'user_name', label: 'By' },
       ]} />
     </Card>
+  );
+}
+
+// Stock held in Damaged / Quarantine: counted in inventory (at cost) but never sellable.
+function Quarantine({ rows }) {
+  const L = useLookups();
+  const auth = useAuth();
+  const [act, setAct] = useState(null); // { row, action }
+  const [qty, setQty] = useState(1); const [to, setTo] = useState(''); const [note, setNote] = useState('');
+  const [run, busy] = useAction();
+  const manager = ['admin', 'manager'].includes(auth.role);
+  if (!rows) return null;
+  const open = (row, action) => { setAct({ row, action }); setQty(num(row.qty)); setTo(L.locations.find((l) => l.code === 'MAIN')?.id || L.locations[0]?.id); setNote(''); };
+  const submit = async () => {
+    const r = await run(() => api.rpc('quarantine_resolve', { p: { item_id: act.row.item_id, location_id: act.row.location_id, qty: num(qty), action: act.action, to_location_id: Number(to), note } }),
+      (r) => (r.action === 'dispose' ? `Disposed ${fmt(r.qty)} — loss ${money(r.loss)} recorded` : `Released ${fmt(r.qty)} back to stock (${r.transfer_number || 'transfer'})`));
+    if (r) setAct(null);
+  };
+  const total = rows.reduce((a, r) => a + num(r.value), 0);
+  return (
+    <>
+      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Stat label="Items in quarantine" value={fmt(rows.length)} sub={`${fmt(rows.reduce((a, r) => a + num(r.qty), 0))} units`} tone={rows.length ? 'warn' : 'good'} />
+        <Stat label="Value held (at cost)" value={money(total)} sub="still counted in inventory value" />
+        <Stat label="Sellable?" value="No" sub="can't be sold, allocated, or used in kits" />
+      </div>
+      <Card pad={false} title="Damaged / Quarantine stock — awaiting inspection">
+        <Table rows={rows.map((r) => ({ ...r, id: r.item_id + '-' + r.location_id }))} csv="quarantine.csv" empty="Nothing in quarantine." columns={[
+          { key: 'name', label: 'Item', render: (r) => <div><b>{r.name}</b><div className="text-xs text-slate-500">{r.sku} · {r.category}</div></div> },
+          { key: 'qty', label: 'Qty', align: 'right', render: (r) => <b>{fmt(r.qty)}</b> },
+          { key: 'reasons', label: 'Reason code', render: (r) => <span>{r.reasons} <Badge color="amber">{r.reason_codes}</Badge></span> },
+          { key: 'refs', label: 'From return', render: (r) => <span className="font-mono text-xs">{r.refs}</span> },
+          { key: 'last_in', label: 'Received', render: (r) => dt(r.last_in) },
+          { key: 'value', label: 'Value at cost', align: 'right', render: (r) => money(r.value) },
+          { key: 'act', label: '', sortable: false, render: (r) => <div className="flex justify-end gap-1.5">
+            <Btn size="sm" variant="danger" icon={Trash2} onClick={() => open(r, 'dispose')}>Dispose</Btn>
+            {manager && <Btn size="sm" variant="secondary" icon={PackageCheck} onClick={() => open(r, 'release')}>Release</Btn>}
+          </div> },
+        ]} />
+      </Card>
+      <p className="mt-2 text-xs text-slate-500">Dispose = destroyed after inspection; recorded as an inventory loss (write-off) on the P&amp;L. Release = inspected and fine to sell; moves it back to a sellable location (managers only).</p>
+      {act && <Modal open onClose={() => setAct(null)} title={`${act.action === 'dispose' ? 'Dispose of' : 'Release'} ${act.row.name}`}>
+        <div className="space-y-3">
+          <Field label={`Quantity (in quarantine: ${fmt(act.row.qty)})`}><Input type="number" min="1" max={act.row.qty} value={qty} onChange={(e) => setQty(e.target.value)} /></Field>
+          {act.action === 'release' && <Field label="Release to"><Select value={to} onChange={(e) => setTo(e.target.value)} options={L.locations.map((l) => ({ value: l.id, label: l.name }))} /></Field>}
+          <Field label="Note"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={act.action === 'dispose' ? 'e.g. Broken seal — destroyed' : 'e.g. Box dented only, contents sealed'} /></Field>
+          {act.action === 'dispose' && <p className="text-sm text-slate-600">Loss recorded: <b>{money(num(qty) * num(act.row.avg_cost))}</b></p>}
+          <Btn className="w-full" busy={busy} variant={act.action === 'dispose' ? 'danger' : 'primary'} onClick={submit}>{act.action === 'dispose' ? 'Dispose & record loss' : 'Release to stock'}</Btn>
+        </div>
+      </Modal>}
+    </>
   );
 }
