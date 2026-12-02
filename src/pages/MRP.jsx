@@ -69,9 +69,10 @@ export default function MRP() {
       </Card>
 
       <Card title="Time-phased MRP records" pad={false}>
-        <div className="overflow-x-auto">
+        {/* the table scrolls inside its own box so the week headers stay pinned at the top while you scroll down */}
+        <div className="max-h-[78vh] overflow-auto">
           <table className="min-w-full text-sm">
-            <thead className="bg-slate-50 text-xs font-bold uppercase text-slate-600"><tr>
+            <thead className="sticky top-0 z-10 bg-slate-50 text-xs font-bold uppercase text-slate-600 shadow-[0_1px_0_0_#e2e8f0]"><tr>
               <th className="px-3 py-2 text-left">Item</th><th className="px-3 py-2 text-left">Row</th>
               {plan.weeks.map((w, i) => <th key={w} className="px-3 py-2 text-right">Wk {i + 1}<div className="font-normal normal-case text-slate-500">{dShort(w)}</div></th>)}
             </tr></thead>
