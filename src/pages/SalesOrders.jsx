@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Plus, PackageCheck, Lock, XCircle, Printer, Trash2, Globe } from 'lucide-react';
-import { api } from '../lib/api';
-import { useData, useLookups, useAction } from '../lib/hooks';
+import { api, emailNote } from '../lib/api';
+import { useData, useLookups, useAction, useToast } from '../lib/hooks';
 import { Page, Card, Btn, Field, Input, Select, Modal, Table, Tabs, StatusBadge, Badge, Spinner, Textarea } from '../components/ui';
 import { ScanInput } from '../components/Scanner';
 import Receipt, { printReceipt } from '../components/Receipt';
@@ -107,12 +107,18 @@ function CreateSO({ onClose }) {
   const [f, setF] = useState({ customer_id: '', location_id: L.locations.find((l) => l.code === 'STORE')?.id, requested_date: addDaysISO(todayISO(), 7), notes: '' });
   const [lines, setLines] = useState([]);
   const [run, busy] = useAction();
+  const toast = useToast();
   const add = (it) => setLines((ls) => ls.some((l) => l.item.id === it.id) ? ls : [...ls, { item: it, qty: 1 }]);
   const cust = L.custById[f.customer_id];
   const total = lines.reduce((a, l) => a + num(l.qty) * num(l.item.price) * (1 - num(cust?.discount_pct) / 100), 0);
   const save = async () => {
     const r = await run(() => api.rpc('so_create', { p: { ...f, customer_id: Number(f.customer_id), location_id: Number(f.location_id), lines: lines.map((l) => ({ item_id: l.item.id, qty: num(l.qty) })) } }), (r) => `Sales order ${r.so_number} placed`);
-    if (r) onClose();
+    if (r) {
+      for (const sg of r.reorder_signals || []) toast(`${sg.item} is short by ${fmt(sg.short)}${num(sg.suggested) > 0 ? ` — order ${fmt(sg.suggested)}` : ' (already covered by open orders)'}`, 'warn');
+      onClose();
+      const e = await api.fn('order-confirmation', { so_id: r.id });
+      if (e?.status === 'sent') toast(emailNote(e));
+    }
   };
   return (
     <Modal open onClose={onClose} title="New sales order" wide footer={<><Btn variant="secondary" onClick={onClose}>Cancel</Btn><Btn busy={busy} disabled={!f.customer_id || !lines.length} onClick={save}>Place order</Btn></>}>
@@ -139,9 +145,12 @@ function CompletedSales() {
   const [channel, setChannel] = useState('');
   const { data } = useData(() => api.select('sales', { order: 'sale_date desc', limit: 1000 }));
   if (!data || !L.ready) return <Spinner />;
-  const rows = data.filter((s) => !channel || s.channel === channel).map((s) => ({ ...s, customer: L.custById[s.customer_id]?.name || 'Walk-in', location: L.locById[s.location_id]?.name }));
+  const keepMonths = Number(L.setting?.receipt_retention_months || 0);
+  const cutoff = keepMonths > 0 ? new Date(new Date().setMonth(new Date().getMonth() - keepMonths)) : null;
+  const rows = data.filter((s) => (!channel || s.channel === channel) && (!cutoff || new Date(s.sale_date) >= cutoff))
+    .map((s) => ({ ...s, customer: L.custById[s.customer_id]?.name || 'Walk-in', location: L.locById[s.location_id]?.name }));
   return (
-    <Card pad={false} title="Completed sales (newest first)" actions={<Select value={channel} onChange={(e) => setChannel(e.target.value)} placeholder="All channels"
+    <Card pad={false} title={`Completed sales (newest first)${keepMonths > 0 ? ` · receipts kept ${keepMonths % 12 === 0 ? keepMonths / 12 + (keepMonths === 12 ? " year" : " years") : keepMonths + " months"}` : ""}`} actions={<Select value={channel} onChange={(e) => setChannel(e.target.value)} placeholder="All channels"
       options={['POS', 'Sales Order', 'Portal'].map((c) => ({ value: c, label: c === 'POS' ? 'Point of Sale' : c === 'Portal' ? 'Online pickup' : 'Fulfilled sales orders' }))} className="w-56" />}>
       <Table rows={rows} csv="completed-sales.csv" onRowClick={async (r) => setReceipt(await api.rpc('get_sale', { p_sale_id: r.id }))} columns={[
         { key: 'sale_number', label: 'Receipt', render: (r) => <b className="text-brand-700">{r.sale_number}</b> },

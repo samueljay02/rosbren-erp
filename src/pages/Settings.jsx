@@ -23,7 +23,8 @@ export default function SettingsPage() {
           <Card key={g} title={g}>
             <div className="space-y-3">{L.settings.filter((s) => s.category === g).map((s) => (
               <Field key={s.key} label={s.label || s.key} hint={s.description}>
-                {s.key === 'timezone' ? <Select value={vals[s.key]} onChange={(e) => setVals({ ...vals, [s.key]: e.target.value })} options={[...new Set([vals[s.key], ...COMMON_ZONES, ...allZones()])].map((z) => ({ value: z, label: COMMON_ZONES.includes(z) || z === vals[s.key] ? tzLabel(z) : z.replace(/_/g, ' ') }))} />
+                {s.key === 'receipt_retention_months' ? <Select value={vals[s.key]} onChange={(e) => setVals({ ...vals, [s.key]: e.target.value })} options={[['6', '6 months'], ['12', '1 year'], ['24', '2 years'], ['36', '3 years'], ['60', '5 years'], ['84', '7 years'], ['120', '10 years'], ['0', 'Forever']].map(([value, label]) => ({ value, label }))} />
+                : s.key === 'timezone' ? <Select value={vals[s.key]} onChange={(e) => setVals({ ...vals, [s.key]: e.target.value })} options={[...new Set([vals[s.key], ...COMMON_ZONES, ...allZones()])].map((z) => ({ value: z, label: COMMON_ZONES.includes(z) || z === vals[s.key] ? tzLabel(z) : z.replace(/_/g, ' ') }))} />
                 : s.key === 'require_staff_mfa' ? <Select value={vals[s.key]} onChange={(e) => setVals({ ...vals, [s.key]: e.target.value })} options={[{ value: 'true', label: 'Required (recommended)' }, { value: 'false', label: 'Not required' }]} />
                   : <Input value={vals[s.key]} onChange={(e) => setVals({ ...vals, [s.key]: e.target.value })} />}
               </Field>))}</div>

@@ -340,6 +340,31 @@ create table if not exists outreach_events (
 );
 
 -- ---------- Audit / activity log ---------------------------------------
+-- reorder signals: raised automatically when an order is placed for more than is in stock
+create table if not exists reorder_signals (
+  id serial primary key,
+  created_at timestamptz not null default now(),
+  item_id int not null references items(id) on delete cascade,
+  so_id int references sales_orders(id) on delete set null,
+  so_number text, customer text,
+  qty_ordered numeric(14,2), on_hand numeric(14,2), allocated numeric(14,2), on_order numeric(14,2),
+  short_qty numeric(14,2) not null,          -- open orders minus stock on hand
+  suggested_qty numeric(14,2) not null,      -- still to order after open POs / production
+  status text not null default 'open' check (status in ('open','ordered','dismissed')),
+  resolved_at timestamptz, resolved_by text, ref_no text
+);
+create index if not exists reorder_signals_open on reorder_signals(status, item_id);
+
+-- customer emails (order confirmations) — what was sent, or why not
+create table if not exists email_log (
+  id serial primary key,
+  created_at timestamptz not null default now(),
+  so_id int references sales_orders(id) on delete set null,
+  so_number text, to_email text, subject text,
+  status text not null,                      -- sent | not_configured | no_email | failed
+  detail text
+);
+
 create table if not exists activity_log (
   id bigserial primary key,
   created_at timestamptz not null default now(),
@@ -473,7 +498,8 @@ begin
   foreach t in array array['customers','locations','suppliers','items','bom_lines','reason_codes','inventory',
     'inventory_transactions','sales_orders','sales_order_lines','sales','sale_lines','returns','return_lines',
     'transfers','production_orders','production_order_components','purchase_orders','purchase_order_lines',
-    'po_receipts','po_receipt_lines','outreach_events','activity_log','settings','profiles','expenses']
+    'po_receipts','po_receipt_lines','outreach_events','activity_log','settings','profiles','expenses',
+    'reorder_signals','email_log']
   loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists staff_all on %I', t);
@@ -483,7 +509,7 @@ begin
   foreach t in array array['customers','locations','suppliers','items','bom_lines','reason_codes','inventory',
     'inventory_transactions','sales_orders','sales_order_lines','sales','sale_lines','returns','return_lines',
     'transfers','production_orders','production_order_components','purchase_orders','purchase_order_lines',
-    'po_receipts','po_receipt_lines','outreach_events']
+    'po_receipts','po_receipt_lines','outreach_events','reorder_signals','email_log']
   loop
     execute format('create policy staff_all on %I for all to authenticated using (is_staff()) with check (is_staff())', t);
   end loop;
@@ -518,7 +544,7 @@ do $$
 declare t text;
 begin
   foreach t in array array['profiles','inventory','sales','sales_orders','purchase_orders','production_orders','returns',
-                           'transfers','activity_log','items','po_receipts','outreach_events','expenses','settings']
+                           'transfers','activity_log','items','po_receipts','outreach_events','expenses','settings','reorder_signals']
   loop
     begin
       execute format('alter publication supabase_realtime add table %I', t);

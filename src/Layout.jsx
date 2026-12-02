@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import TzClock from './components/TzClock';
 import { useTzVersion } from './lib/time';
@@ -7,7 +7,8 @@ import {
   Truck, Building2, Calculator, HeartPulse, Landmark, BarChart3, History, Settings, ShieldCheck, UserCircle, Info, LogOut, Menu, X, Radio, ChevronsLeft, ChevronsRight,
 } from 'lucide-react';
 import { useAuth } from './auth/Auth';
-import { onDataChange, LOCAL } from './lib/api';
+import { onDataChange, LOCAL, api } from './lib/api';
+import { useData, useToast } from './lib/hooks';
 import Logo from './components/Logo';
 import { cx } from './components/ui';
 
@@ -47,6 +48,20 @@ function LiveDot() {
       </span>{LOCAL ? 'Built-in database (this browser)' : 'Live'}
     </span>
   );
+}
+
+// Staff anywhere in the app get an alert when a new reorder signal is raised (e.g. a customer orders something out of stock)
+function ReorderWatcher() {
+  const toast = useToast();
+  const { data } = useData(() => api.rpc('get_reorder_signals', { p_status: 'open' }));
+  const seen = useRef(null);
+  useEffect(() => {
+    if (!data) return;
+    const ids = new Set(data.map((s) => s.id));
+    if (seen.current) for (const s of data) if (!seen.current.has(s.id)) toast(`${s.name} — ${s.so_number} (${s.customer}) is short by ${Math.round(s.short_qty)}`, 'warn');
+    seen.current = ids;
+  }, [data, toast]);
+  return null;
 }
 
 export default function Layout() {
@@ -102,6 +117,7 @@ export default function Layout() {
           </div>
         </header>
         <main className="flex-1 overflow-y-auto"><Outlet key={tzVersion} /></main>
+        {auth.isStaff && <ReorderWatcher />}
       </div>
     </div>
   );

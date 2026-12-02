@@ -123,3 +123,27 @@ await as(ADMIN);
   await rpc(`select set_user_role($1,'manager')`, [CUST]); await rpc(`select set_user_role($1,'customer')`, [CUST]);
   const after = (await q(`select customer_id from profiles where id=$1`, [CUST]))[0].customer_id;
   ok('customer → manager → customer keeps the same customer record', { before, after, ERROR: before && before === after ? undefined : 'unlinked' }); }
+
+// reorder signal when an order exceeds stock
+await as(STAFF);
+{ const cust = (await q(`select id from customers where name like 'Kasana%'`))[0].id;
+  const r = await rpc(`select so_create($1) r`, [{ customer_id: cust, location_id: loc.STORE, requested_date: new Date(Date.now() + 9 * 864e5).toISOString().slice(0, 10), lines: [{ item_id: ids['PH-025'], qty: 5000 }] }]);
+  ok('order beyond stock raises reorder signal', { so: r.r?.so_number, signals: r.r?.reorder_signals, ERROR: r.r?.reorder_signals?.length ? undefined : 'no signal' });
+  const open = (await rpc(`select get_reorder_signals() r`)).r;
+  ok('signal listed with live position', open?.find((x) => x.sku === 'PH-025'));
+  const sup = (await q(`select preferred_supplier_id s from items where sku='PH-025'`))[0].s;
+  await rpc(`select po_create($1)`, [{ supplier_id: sup, location_id: loc.STORE, lines: [{ item_id: ids['PH-025'], qty: 100, unit_cost: 9000 }] }]);
+  const st = (await q(`select status, ref_no from reorder_signals where item_id=$1 order by id desc limit 1`, [ids['PH-025']]))[0];
+  ok('creating a PO closes the signal', { ...st, ERROR: st.status === 'ordered' ? undefined : 'still open' });
+  const small = await rpc(`select so_create($1) r`, [{ customer_id: cust, location_id: loc.STORE, lines: [{ item_id: ids['PH-043'], qty: 1 }] }]);
+  ok('in-stock order raises no signal', { signals: small.r?.reorder_signals, ERROR: small.r?.reorder_signals?.length ? 'unexpected' : undefined }); }
+
+// receipt keeping period
+await as(ADMIN);
+{ const old = (await q(`select sale_number from sales order by sale_date asc limit 1`))[0].sale_number;
+  ok('old receipt found with 5-year keeping period', (await rpc(`select find_sale($1) r`, [old])).r?.sale?.sale_number);
+  await rpc(`select save_settings($1)`, [{ receipt_retention_months: '1' }]);
+  ok('EXPECT DENY receipt past keeping period', await rpc(`select find_sale($1)`, [old]));
+  const pnl = (await rpc(`select get_pnl(current_date - 200, current_date) r`)).r;
+  ok('P&L still includes old sales', { product_sales: pnl.product_sales, ERROR: pnl.product_sales > 0 ? undefined : 'lost' });
+  await rpc(`select save_settings($1)`, [{ receipt_retention_months: '60' }]); }

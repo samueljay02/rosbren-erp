@@ -29,7 +29,7 @@ begin
   delete from production_order_components; delete from production_orders;
   delete from po_receipt_lines; delete from po_receipts; delete from purchase_order_lines; delete from purchase_orders;
   delete from inventory_transactions; delete from inventory; delete from bom_lines; delete from expenses;
-  delete from outreach_events; delete from activity_log where category = 'operations';
+  delete from outreach_events; delete from activity_log where category = 'operations'; delete from reorder_signals; delete from email_log;
   delete from items; delete from suppliers; delete from locations; delete from reason_codes;
   delete from customers where id not in (select customer_id from profiles where customer_id is not null);
   perform setval('sale_no_seq', 100001, false); perform setval('so_no_seq', 5001, false);
@@ -44,6 +44,7 @@ begin
     ('currency','UGX','Currency code','Ugandan shilling','General'),
     ('usd_rate','3500','UGX per US dollar','Used to show USD equivalents (rate used in Rosbren financial workbook)','General'),
     ('receipt_footer','Thank you! Every purchase supports care for our community.','Receipt footer',null,'General'),
+    ('receipt_retention_months','60','Keep receipts for','How long individual receipts can be looked up, reprinted and returned against. Sales totals always stay in the P&L and reports.','Sales'),
     ('timezone','Africa/Kampala','Clinic time zone','Official time for the whole system: "today", report day boundaries and every timestamp. Each person can still view their own device time from the clock in the top bar.','General'),
     ('tax_rate','0.18','VAT rate','Applied to items flagged taxable (most medicines are VAT-exempt in Uganda)','Sales'),
     ('ordering_cost','25000','Ordering cost per order (S)','Cost to place & receive one order: transport to Kampala, airtime, staff time','Inventory Policy'),

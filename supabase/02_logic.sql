@@ -106,6 +106,21 @@ begin
   return v_sale_id;
 end $$;
 
+-- ---------- receipt keeping period ---------------------------------------
+-- Receipts (individual sale documents) are kept for the period chosen in Settings; older ones can't be
+-- looked up, reprinted or returned against. Sales totals stay in the P&L and reports forever.
+create or replace function receipt_cutoff() returns timestamptz
+language sql stable security definer set search_path = public as $$
+  select case when coalesce(nullif((select value from settings where key = 'receipt_retention_months'), ''), '0')::int > 0
+    then now() - make_interval(months => (select value from settings where key = 'receipt_retention_months')::int) end;
+$$;
+create or replace function receipt_period_label() returns text
+language sql stable security definer set search_path = public as $$
+  select case m when 0 then 'forever' when 6 then '6 months' when 12 then '1 year'
+    when 1 then '1 month' else case when m % 12 = 0 then (m / 12) || ' years' else m || ' months' end end
+  from (select coalesce(nullif((select value from settings where key = 'receipt_retention_months'), ''), '0')::int m) x;
+$$;
+
 create or replace function get_sale(p_sale_id bigint) returns jsonb
 language sql stable security definer set search_path = public as $$
   select case when is_staff() then (
@@ -119,7 +134,8 @@ language sql stable security definer set search_path = public as $$
                     'return_date', r.return_date, 'net_amount', r.net_amount)) from returns r where r.sale_id = s.id), '[]'::jsonb),
       'company', (select jsonb_object_agg(key, value) from settings where key in ('company_name','company_address','company_phone','currency','receipt_footer')))
     from sales s left join customers c on c.id = s.customer_id join locations l on l.id = s.location_id
-    where s.id = p_sale_id or s.sale_number = p_sale_id::text)
+    where (s.id = p_sale_id or s.sale_number = p_sale_id::text)
+      and (receipt_cutoff() is null or s.sale_date >= receipt_cutoff()))   -- receipts past the keeping period aren't shown
   end
 $$;
 
@@ -131,6 +147,10 @@ begin
   select id into v_id from sales where upper(sale_number) = upper(trim(p_number))
      or upper(sale_number) = 'S-' || upper(trim(p_number));
   if v_id is null then raise exception 'Receipt % not found', p_number; end if;
+  if receipt_cutoff() is not null and (select sale_date from sales where id = v_id) < receipt_cutoff() then
+    raise exception 'Receipt % is older than the receipt-keeping period (%) and is no longer kept. Its totals stay in the financial reports.',
+      upper(trim(p_number)), receipt_period_label();
+  end if;
   return get_sale(v_id);
 end $$;
 
@@ -164,6 +184,7 @@ begin
     insert into sales_order_lines(so_id, item_id, qty, unit_price, discount_pct)
     values (v_id, v_item.id, (l->>'qty')::numeric, v_item.price, coalesce((l->>'discount_pct')::numeric, v_disc, 0));
   end loop;
+  perform _signal_reorders(v_id);
   return v_id;
 end $$;
 
@@ -175,7 +196,9 @@ begin
   v_id := _insert_so(p, (p->>'customer_id')::int, 'Staff');
   select so_number into v_no from sales_orders where id = v_id;
   perform _log('Sales order placed', v_no || ' for ' || (select name from customers where id = (p->>'customer_id')::int), 'sales_order', v_no);
-  return jsonb_build_object('id', v_id, 'so_number', v_no);
+  return jsonb_build_object('id', v_id, 'so_number', v_no, 'reorder_signals',
+    coalesce((select jsonb_agg(jsonb_build_object('item', i.name, 'short', r.short_qty, 'suggested', r.suggested_qty))
+              from reorder_signals r join items i on i.id = r.item_id where r.so_id = v_id), '[]'::jsonb));
 end $$;
 
 create or replace function so_fulfill(p_so_id int, p_payment_method text default 'Invoice') returns jsonb
@@ -848,3 +871,75 @@ begin
   end if;
   raise exception 'Action must be dispose or release';
 end $$;
+
+
+-- ---------- reorder signals -----------------------------------------------
+-- Called for every new sales order (staff or customer portal). If open orders for an item now exceed
+-- the stock on hand, a reorder signal is raised: how short we are, and how much is still to order
+-- after what's already on open purchase orders / production.
+create or replace function _signal_reorders(p_so int) returns void
+language plpgsql security definer set search_path = public as $$
+declare r record; v_so record; v_short numeric; v_sugg numeric;
+begin
+  select so.*, c.name as customer into v_so from sales_orders so join customers c on c.id = so.customer_id where so.id = p_so;
+  for r in select sol.item_id, sum(sol.qty) qty, p.on_hand, p.allocated, p.on_order, p.in_production, i.name
+           from sales_order_lines sol join _positions() p on p.item_id = sol.item_id join items i on i.id = sol.item_id
+           where sol.so_id = p_so group by sol.item_id, p.on_hand, p.allocated, p.on_order, p.in_production, i.name loop
+    v_short := r.allocated - r.on_hand;
+    if v_short > 0 then
+      v_sugg := greatest(v_short - r.on_order - r.in_production, 0);
+      insert into reorder_signals(item_id, so_id, so_number, customer, qty_ordered, on_hand, allocated, on_order, short_qty, suggested_qty)
+      values (r.item_id, p_so, v_so.so_number, v_so.customer, r.qty, r.on_hand, r.allocated, r.on_order + r.in_production, v_short, v_sugg);
+      perform _log('Reorder signal', r.name || ' short by ' || v_short || ' for ' || v_so.so_number ||
+        case when v_sugg > 0 then ' · order ' || v_sugg else ' · already covered by open orders' end, 'sales_order', v_so.so_number);
+    end if;
+  end loop;
+end $$;
+
+-- open signals with the item's live position (so staff can see if it's still short)
+create or replace function get_reorder_signals(p_status text default 'open') returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform require_staff();
+  return (select coalesce(jsonb_agg(jsonb_build_object(
+      'id', r.id, 'created_at', r.created_at, 'item_id', r.item_id, 'sku', i.sku, 'name', i.name, 'item_type', i.item_type,
+      'so_number', r.so_number, 'customer', r.customer, 'qty_ordered', r.qty_ordered, 'short_qty', r.short_qty,
+      'suggested_qty', r.suggested_qty, 'status', r.status, 'ref_no', r.ref_no, 'resolved_by', r.resolved_by,
+      'supplier', s.name, 'lead_time_days', i.lead_time_days,
+      'on_hand_now', p.on_hand, 'allocated_now', p.allocated, 'on_order_now', p.on_order + p.in_production,
+      'still_to_order', greatest(p.allocated - p.on_hand - p.on_order - p.in_production, 0))
+      order by r.created_at desc), '[]'::jsonb)
+    from reorder_signals r join items i on i.id = r.item_id join _positions() p on p.item_id = r.item_id
+    left join suppliers s on s.id = i.preferred_supplier_id
+    where p_status = 'all' or r.status = p_status);
+end $$;
+
+create or replace function dismiss_reorder_signal(p_id int) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform require_staff();
+  update reorder_signals set status = 'dismissed', resolved_at = now(), resolved_by = current_user_name() where id = p_id and status = 'open';
+  perform _log('Reorder signal dismissed', (select i.name from reorder_signals r join items i on i.id = r.item_id where r.id = p_id), 'item', null);
+end $$;
+
+-- placing a purchase order or production order for an item closes its open signals
+create or replace function _close_signals_po() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  update reorder_signals set status = 'ordered', resolved_at = now(), resolved_by = current_user_name(),
+    ref_no = (select po_number from purchase_orders where id = new.po_id)
+  where status = 'open' and item_id = new.item_id;
+  return new;
+end $$;
+drop trigger if exists close_signals_po on purchase_order_lines;
+create trigger close_signals_po after insert on purchase_order_lines for each row execute function _close_signals_po();
+
+create or replace function _close_signals_wo() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  update reorder_signals set status = 'ordered', resolved_at = now(), resolved_by = current_user_name(), ref_no = new.wo_number
+  where status = 'open' and item_id = new.item_id;
+  return new;
+end $$;
+drop trigger if exists close_signals_wo on production_orders;
+create trigger close_signals_wo after insert on production_orders for each row execute function _close_signals_wo();

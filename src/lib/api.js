@@ -113,4 +113,20 @@ export const api = {
   },
   async select(table, opts) { const b = await getBackend(); return b.select(table, opts); },
   async backend() { return getBackend(); },
+  // call a server-side (Edge) function, e.g. the order confirmation email; never throws
+  async fn(name, body) {
+    if (LOCAL) return { status: 'local' };
+    try {
+      const b = await getBackend();
+      const { data, error } = await b.supabase.functions.invoke(name, { body });
+      if (error) return { status: 'unavailable', error: error.message };
+      return data;
+    } catch (e) { return { status: 'unavailable', error: e.message }; }
+  },
 };
+
+// friendly line for the confirmation email result
+export const emailNote = (r) => (r?.status === 'sent' ? `Confirmation email sent to ${r.to}`
+  : r?.status === 'not_configured' ? 'Confirmation email will be sent once email is set up'
+  : r?.status === 'no_email' ? 'No email on file — no confirmation sent'
+  : r?.status === 'local' ? '' : 'Confirmation email could not be sent right now');
