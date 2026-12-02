@@ -36,7 +36,7 @@ export function AuthProvider({ children }) {
   }, [refresh]);
 
   // automatic sign-out after inactivity (configurable in Settings → Security)
-  const minutes = Number(state.profile?.idle_timeout_minutes || 15);
+  const minutes = Number(state.profile?.idle_timeout_minutes || 60);
   useEffect(() => {
     if (!state.session) return;
     let t;
@@ -45,8 +45,9 @@ export function AuthProvider({ children }) {
       await backendRef.current.auth.signOut(); sessionStorage.setItem('signout-reason', `You were signed out after ${minutes} minutes of inactivity.`);
     }, minutes * 60000); };
     const evs = ['mousemove', 'keydown', 'click', 'touchstart', 'scroll'];
-    evs.forEach((e) => window.addEventListener(e, reset, { passive: true })); reset();
-    return () => { clearTimeout(t); evs.forEach((e) => window.removeEventListener(e, reset)); };
+    // capture: scrolling inside a page (not just the window) also counts as activity
+    evs.forEach((e) => window.addEventListener(e, reset, { passive: true, capture: true })); reset();
+    return () => { clearTimeout(t); evs.forEach((e) => window.removeEventListener(e, reset, { capture: true })); };
   }, [state.session, minutes]);
 
   const value = {
