@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { LogOut, ShoppingBag, MapPin, Search, Trash2, CheckCircle2, Package, UserCircle } from 'lucide-react';
-import { api, emailNote } from '../lib/api';
-import { useData, useAction, useToast, ToastProvider } from '../lib/hooks';
+import { api } from '../lib/api';
+import { useData, useAction, ToastProvider } from '../lib/hooks';
 import { useAuth, AccountSecurity } from '../auth/Auth';
 import { Btn, Card, Field, Input, Select, Tabs, Spinner, Badge, StatusBadge, Empty, cx } from '../components/ui';
 import Logo from '../components/Logo';
@@ -9,7 +9,6 @@ import { money, fmt, d, dt, num, todayISO, addDaysISO } from '../lib/format';
 
 export default function Portal() {
   const auth = useAuth();
-  const toast = useToast();
   const [tab, setTab] = useState('shop');
   const [cart, setCart] = useState([]);
   const [q, setQ] = useState(''); const [cat, setCat] = useState('');
@@ -27,11 +26,7 @@ export default function Portal() {
   const total = cart.reduce((a, l) => a + l.qty * num(l.item.price) * (l.item.taxable ? 1.18 : 1) * (1 - num(auth.profile?.customer?.discount_pct) / 100), 0);
   const place = async () => {
     const r = await run(() => api.rpc('portal_place_order', { p: { location_id: Number(pickupLoc), requested_date: pickup, lines: cart.map((l) => ({ item_id: l.item.id, qty: l.qty })) } }), (r) => `Order ${r.so_number} placed — we’ll have it ready for pickup`);
-    if (r) {
-      setCart([]); setTab('orders');
-      const e = await api.fn('order-confirmation', { so_id: r.id });
-      const note = emailNote(e); if (note) toast(note, e?.status === 'sent' || e?.status === 'not_configured' ? 'success' : 'error');
-    }
+    if (r) { setCart([]); setTab('orders'); }
   };
   return (
     <div className="min-h-screen bg-slate-50">
